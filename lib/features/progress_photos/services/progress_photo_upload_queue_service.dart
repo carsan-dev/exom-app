@@ -754,16 +754,22 @@ class ProgressPhotoUploadQueueService {
   }) async {
     final attempts = item['attempts'] as int? ?? 1;
     final code = _errorCode(error);
+    var delay = _backoff(attempts);
+    // A throttled upload proxy (MF-UP-5) may ask for a longer wait.
+    final serverDelay = managedUploadRetryAfter(error);
+    if (serverDelay != null && serverDelay > delay) delay = serverDelay;
     await _mutate(id, (saved) => {
       ...saved,
       'status': retryable ? 'queued' : 'failed',
       'last_error': code,
       if (retryable)
-        'next_attempt_at': DateTime.now().toUtc().add(_backoff(attempts)).toIso8601String(),
+        'next_attempt_at': DateTime.now().toUtc().add(delay).toIso8601String(),
     });
   }
 
   bool _isRetryable(Object error) {
+    // A multipart body reused by a retry never reached the server.
+    if (isManagedUploadBodyReplayFailure(error)) return true;
     if (error is! DioException) return false;
     final status = error.response?.statusCode;
     // A stale replacement or authorization failure needs an explicit new

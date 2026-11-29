@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:cached_network_image/cached_network_image.dart';
+import 'package:exom_app/core/media/exom_network_image.dart';
 import 'package:exom_app/core/storage/local_storage.dart';
 import 'package:exom_app/core/theme/app_theme.dart';
 import 'package:exom_app/core/theme/exom_icons.dart';
@@ -1248,7 +1248,7 @@ class _ViewTile extends StatelessWidget {
         child: InkWell(
           onTap: () => _showEnlarged(context, photo),
           child: ClipRect(
-            child: CachedNetworkImage(
+            child: ExomNetworkImage(
               imageUrl: photo.imageUrl,
               useOldImageOnUrlChange: true,
               fit: BoxFit.cover,
@@ -1374,7 +1374,7 @@ class _ViewTile extends StatelessWidget {
                 ),
                 Expanded(
                   child: InteractiveViewer(
-                    child: CachedNetworkImage(
+                    child: ExomNetworkImage(
                       imageUrl: photo.imageUrl,
                       fit: BoxFit.contain,
                       width: double.infinity,

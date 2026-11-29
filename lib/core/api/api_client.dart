@@ -237,9 +237,14 @@ class _AuthInterceptor extends Interceptor {
         return;
       }
 
+      // dio finalizes a FormData once, so the first send consumed it. A
+      // clone rebuilds every MultipartFile from its own source (for
+      // MultipartFile.fromFile, the file path) with the same boundary.
+      final data = options.data;
       final retryOptions = options.copyWith(
         headers: {...options.headers, 'Authorization': 'Bearer $token'},
         extra: {...options.extra, _retryKey: true},
+        data: data is FormData ? data.clone() : data,
       );
       final response = await _dio.fetch<dynamic>(retryOptions);
       handler.resolve(response);

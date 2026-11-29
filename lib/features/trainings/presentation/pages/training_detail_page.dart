@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/gestures.dart' show Drag;
+import 'package:exom_app/core/media/exom_network_image.dart';
 import 'package:exom_app/core/theme/exom_icons.dart';
 import 'package:exom_app/features/feedback/services/feedback_upload_queue_service.dart';
 import 'package:exom_app/features/feedback/presentation/pages/pending_uploads_page.dart';
@@ -10,7 +11,6 @@ import 'package:exom_app/core/api/api_error_helper.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:exom_app/features/trainings/presentation/utils/session_date_label.dart';
 import 'package:exom_app/l10n/app_localizations.dart';
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:exom_app/core/formatters/unit_formatters.dart';
 import 'package:exom_app/core/formatters/weight_input.dart';
 import 'package:exom_app/core/navigation/page_aware_bottom_sheet.dart';
@@ -2688,7 +2688,7 @@ class _RowThumb extends StatelessWidget {
                 color: palette.surfaceElevated,
                 child: Icon(icon, size: 24, color: palette.textSecondary),
               )
-            : CachedNetworkImage(
+            : ExomNetworkImage(
                 imageUrl: imageUrl,
                 width: size,
                 height: size,
@@ -3520,7 +3520,7 @@ class _ExerciseSheetMedia extends StatelessWidget {
     final fill = ColoredBox(color: palette.surfaceVariant);
     final image = url == null
         ? fill
-        : CachedNetworkImage(
+        : ExomNetworkImage(
             imageUrl: url,
             fit: BoxFit.cover,
             memCacheWidth: PerformanceProfile.imageCacheWidth(

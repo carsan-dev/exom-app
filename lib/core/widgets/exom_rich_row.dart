@@ -55,6 +55,14 @@ class ExomRowIcon extends ExomRowLeading {
 /// disabled behave as [ExomRowSurface]. One merged semantics node, a button
 /// when tappable; the image is decorative. The date box grows with large text
 /// instead of cutting it.
+///
+/// An optional [actions] row goes under the title and status, in the same
+/// column and beside the leading square, and closes the row with 4 px of
+/// padding instead of 12 (the actions bring their own 48 dp targets). The
+/// title, status and leading then merge into one node that does not include
+/// the actions, which stay separate controls; [semanticsLabel] replaces the
+/// title and facts read for that node (the leading date is not repeated in
+/// the title), and the [status] line is still read after it.
 class ExomRichRow extends StatelessWidget {
   const ExomRichRow({
     super.key,
@@ -63,8 +71,12 @@ class ExomRichRow extends StatelessWidget {
     this.facts,
     this.status,
     this.onTap,
+    this.actions,
+    this.semanticsLabel,
   });
 
+  final Widget? actions;
+  final String? semanticsLabel;
   final ExomRowLeading leading;
   final String title;
   final String? facts;
@@ -79,6 +91,72 @@ class ExomRichRow extends StatelessWidget {
     final palette = context.exomPalette;
     final factsText = facts;
     final statusWidget = status;
+    final actionsWidget = actions;
+    // With actions, [semanticsLabel] stands for the title and facts only;
+    // the status keeps its own text in the merged node.
+    final label = actionsWidget != null ? semanticsLabel : null;
+    final titleText = Text(
+      title,
+      style: theme.textTheme.bodyLarge?.copyWith(
+        color: palette.textPrimary,
+        fontWeight: FontWeight.w600,
+        height: 1.3,
+      ),
+    );
+    final text = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (label != null)
+          Semantics(label: label, excludeSemantics: true, child: titleText)
+        else
+          titleText,
+        if (factsText != null) ...[
+          const SizedBox(height: ExomSpacing.xs),
+          ExcludeSemantics(
+            excluding: label != null,
+            child: Text(
+              factsText,
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: palette.textSecondary,
+                fontSize: 14,
+                height: 1.35,
+              ),
+            ),
+          ),
+        ],
+        if (statusWidget != null) ...[
+          const SizedBox(height: ExomSpacing.xs),
+          statusWidget,
+        ],
+      ],
+    );
+    if (actionsWidget != null) {
+      return ExomRowSurface(
+        onTap: onTap,
+        minHeight: 72,
+        padding: const EdgeInsetsDirectional.fromSTEB(20, 12, 12, 4),
+        child: IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              ExcludeSemantics(child: _Leading(leading: leading)),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    MergeSemantics(child: text),
+                    actionsWidget,
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
     return MergeSemantics(
       child: Semantics(
         button: onTap != null,
@@ -97,37 +175,7 @@ class ExomRichRow extends StatelessWidget {
                   child: _Leading(leading: leading),
                 ),
                 const SizedBox(width: 14),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        title,
-                        style: theme.textTheme.bodyLarge?.copyWith(
-                          color: palette.textPrimary,
-                          fontWeight: FontWeight.w600,
-                          height: 1.3,
-                        ),
-                      ),
-                      if (factsText != null) ...[
-                        const SizedBox(height: ExomSpacing.xs),
-                        Text(
-                          factsText,
-                          style: theme.textTheme.bodyMedium?.copyWith(
-                            color: palette.textSecondary,
-                            fontSize: 14,
-                            height: 1.35,
-                          ),
-                        ),
-                      ],
-                      if (statusWidget != null) ...[
-                        const SizedBox(height: ExomSpacing.xs),
-                        statusWidget,
-                      ],
-                    ],
-                  ),
-                ),
+                Expanded(child: text),
                 if (onTap != null)
                   Center(
                     child: Icon(

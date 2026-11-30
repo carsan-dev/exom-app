@@ -12,7 +12,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get trainingDiscardPending => 'Discard this pending session';
 
   @override
-  String get trainingDiscardTitle => 'Discard this local session?';
+  String trainingDiscardTitle(String day) {
+    return 'Discard the session from $day?';
+  }
 
   @override
   String trainingDiscardIdentity(String name, String date, String id) {
@@ -21,14 +23,13 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get trainingDiscardExplanation =>
-      'Only this pending local session will be discarded. Its pending completion, RPE and note will not be sent. Exercises saved on the server, other confirmed sessions and unrelated data will not change. This is a logical discard: original local records are retained, not permanently physically erased.';
+      'This session has nothing waiting to be sent on this phone. It will be removed from the list.';
 
   @override
-  String get trainingDiscardConfirm => 'Discard local session';
+  String get trainingDiscardConfirm => 'Discard and delete';
 
   @override
-  String get trainingDiscardSuccess =>
-      'Local session discarded. Other sessions are retained.';
+  String get trainingDiscardSuccess => 'Session discarded.';
 
   @override
   String get trainingDiscardOwner =>
@@ -48,11 +49,105 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get trainingDiscardInFlight =>
-      'Cannot discard while a send is in progress for this session. Wait for it to finish and check its status.';
+      'Something from this session is being sent. Wait for it to finish and try again.';
 
   @override
   String get trainingDiscardDependencies =>
-      'Cannot discard: unsent exercises or evidence are linked to this session. They are retained to prevent data loss.';
+      'Cannot discard: there are marks from that day without a linked session, or evidence from another session. They are kept so no data is lost.';
+
+  @override
+  String get trainingDiscardConfirmEmpty => 'Discard';
+
+  @override
+  String get trainingDiscardLead =>
+      'These will be deleted from this phone without being sent:';
+
+  @override
+  String get trainingDiscardWillDeleteMixed =>
+      'Will be deleted from this phone:';
+
+  @override
+  String trainingDiscardExercises(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count exercises',
+      one: '1 exercise',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String trainingDiscardSets(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count sets',
+      one: '1 set',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String trainingDiscardEvidence(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count pieces of evidence',
+      one: '1 piece of evidence',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String trainingDiscardEvidenceVideo(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count videos',
+      one: '1 video',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String trainingDiscardEvidencePhoto(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count photos',
+      one: '1 photo',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get trainingDiscardCompletion =>
+      'The session\'s pending completion (RPE and note)';
+
+  @override
+  String get trainingDiscardSentKept =>
+      'Anything already sent stays in your history.';
+
+  @override
+  String trainingDiscardPossiblySent(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          '$count sends may have already reached the server; if they did, they stay in your history.',
+      one:
+          '1 send may have already reached the server; if it did, it stays in your history.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get trainingDiscardIrreversible => 'This cannot be undone.';
+
+  @override
+  String get trainingDiscardChanged =>
+      'The session changed while you were confirming. Review it and try again.';
 
   @override
   String get trainingDiscardFailure =>
@@ -2998,15 +3093,24 @@ class AppLocalizationsEn extends AppLocalizations {
   String get trainingRetryCompletion => 'Retry completion';
 
   @override
-  String trainingPendingFinalizeNotice(int count) {
+  String trainingPendingOverline(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'You have $count workouts pending completion',
-      one: 'You have a workout pending completion',
+      other: '$count pending completion',
+      one: 'Pending completion',
     );
     return '$_temp0';
   }
+
+  @override
+  String get trainingMoreOptions => 'More options';
+
+  @override
+  String get trainingDiscardSession => 'Discard session';
+
+  @override
+  String get trainingNoticeClose => 'Dismiss notice';
 
   @override
   String get trainingPendingFinalize => 'Pending completion';

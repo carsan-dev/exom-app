@@ -1,6 +1,6 @@
 // ENTRENAR-TEXTO (OBS-1 of CIERRE-L5-A): the box of pending sessions on the
 // Entrenar tab must show the actions of the first session (Continuar,
-// Finalizar, Descartar) in full, without scrolling, at 1.0, 1.3 and 1.6 text
+// Finalizar, ⋯) in full, without scrolling, at 1.0, 1.3 and 1.6 text
 // scale on 360x800 and 320x640 dp; with several sessions the rest scrolls.
 import 'package:exom_app/core/widgets/exom_text_link.dart';
 import 'package:flutter/material.dart';
@@ -54,34 +54,16 @@ void main() {
               matching: find.byType(Scrollable),
             ),
           );
-          // 320x640 at 1.6: the long date of the row (L5-D52, OBS-B) wraps one
-          // line more and the first session needs 511 dp, over the 75 % cap
-          // of L5-D57 (480 dp): the box stops at the cap and its last action
-          // is reached by scrolling (open item of the OBS-B fix).
-          if (size.height == 640 && scale == 1.6) {
-            expect(box.height, closeTo(640 * .75, 0.5));
-            await tester.ensureVisible(
-              find.byKey(Key('pending-discard-$_first')),
-            );
-            await tester.pump();
-            expect(_boxPosition(tester).maxScrollExtent, lessThan(40));
-          } else {
-          for (final key in ['continue', 'finalize', 'discard']) {
-            final link = find.byKey(Key('pending-$key-$_first'));
-            expect(link, findsOneWidget);
+          for (final key in ['finalize', 'more']) {
             final rect = tester.getRect(
-              find.descendant(of: link, matching: find.byType(Text)),
+              find.byKey(Key('pending-$key-$_first')),
             );
-            expect(
-              rect.bottom,
-              lessThanOrEqualTo(box.bottom + 0.5),
-              reason: key,
-            );
+            expect(rect.bottom, lessThanOrEqualTo(box.bottom + 0.5), reason: key);
           }
           // Nothing left to scroll: no scroll bar with a single session.
           expect(_boxPosition(tester).maxScrollExtent, 0);
-          }
-          expect(find.byType(ExomTextLink), findsNWidgets(3));
+          // The footer continues this session: only «Finalizar» is a text link.
+          expect(find.byType(ExomTextLink), findsOneWidget);
         },
       );
     }
@@ -104,12 +86,7 @@ void main() {
         matching: find.byType(Scrollable),
       ),
     );
-    final discard = tester.getRect(
-      find.descendant(
-        of: find.byKey(const Key('pending-discard-$_first')),
-        matching: find.byType(Text),
-      ),
-    );
+    final discard = tester.getRect(find.byKey(const Key('pending-more-$_first')));
     expect(discard.bottom, lessThanOrEqualTo(box.bottom + 0.5));
     expect(_boxPosition(tester).maxScrollExtent, greaterThan(0));
     expect(box.height, lessThanOrEqualTo(800 * .75 + 0.5));

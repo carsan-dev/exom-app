@@ -74,13 +74,15 @@ class _DiscardSync extends Fake implements OfflineSyncService {
   }
 }
 
-/// Taps «Descartar» on the scene's pending session and confirms the dialog;
-/// the discard then waits on the service.
+/// Opens «⋯» on the scene's pending session, taps «Descartar sesión» and
+/// confirms the dialog; the discard then waits on the service.
 Future<void> _confirmDiscard(WidgetTester tester) async {
-  final discard = find.byKey(const Key('pending-discard-$_sceneExecution'));
-  await tester.ensureVisible(discard);
+  final more = find.byKey(const Key('pending-more-$_sceneExecution'));
+  await tester.ensureVisible(more);
   await tester.pumpAndSettle();
-  await tester.tap(discard);
+  await tester.tap(more);
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(const Key('pending-discard-$_sceneExecution')));
   await tester.pumpAndSettle();
   await tester.tap(find.byKey(const Key('pending-discard-confirm')));
   await tester.pumpAndSettle();
@@ -188,9 +190,16 @@ void main() {
       expect(find.textContaining('8f3c2a71'), findsNothing);
       expect(
         find.byKey(
-          const Key('pending-continue-8f3c2a71-5d94-4be0-a6c1-0e7b92d4f358'),
+          const Key('pending-more-8f3c2a71-5d94-4be0-a6c1-0e7b92d4f358'),
         ),
         findsOneWidget,
+      );
+      // The footer continues this session: its row does not repeat the link.
+      expect(
+        find.byKey(
+          const Key('pending-continue-8f3c2a71-5d94-4be0-a6c1-0e7b92d4f358'),
+        ),
+        findsNothing,
       );
     });
 
@@ -505,20 +514,34 @@ void main() {
       expect(openedRoutes, [_sceneRoute]);
     });
 
-    testWidgets('row «Continuar» and the footer together open the session '
-        'once', (tester) async {
+    testWidgets('row «Continuar» (second session) and the footer together '
+        'open one session once', (tester) async {
       await pumpTrainingsScene(
         tester,
         state: sceneLoaded(),
-        storage: SceneStorage(scenePending()),
+        storage: SceneStorage([
+          ...scenePending(),
+          {
+            ...scenePending().single,
+            'id': 'second-session',
+            'assignment_date': '2026-10-12',
+          },
+        ]),
       );
-      final row = find.byKey(const Key('pending-continue-$_sceneExecution'));
+      // Only the session the footer does not continue keeps the row link.
+      expect(
+        find.byKey(const Key('pending-continue-$_sceneExecution')),
+        findsNothing,
+      );
+      final row = find.byKey(const Key('pending-continue-second-session'));
       await tester.ensureVisible(row);
       await tester.pumpAndSettle();
       await tester.tap(row);
       await tester.tap(find.byKey(_footerKey));
       await tester.pumpAndSettle();
-      expect(openedRoutes, [_sceneRoute]);
+      expect(openedRoutes, [
+        '/trainings/training-legs?date=2026-10-12&execution=second-session',
+      ]);
     });
 
     testWidgets('after the opened session closes the footer works again', (
@@ -572,12 +595,16 @@ void main() {
       goToTrainings();
       await tester.pumpAndSettle();
 
-      final row = find.byKey(const Key('pending-continue-$_sceneExecution'));
+      final row = find.byKey(const Key('pending-finalize-$_sceneExecution'));
       await tester.ensureVisible(row);
       await tester.pumpAndSettle();
       await tester.tap(row);
       await tester.pumpAndSettle();
-      expect(openedRoutes, [_sceneRoute, _sceneRoute, _sceneRoute]);
+      expect(openedRoutes, [
+        _sceneRoute,
+        _sceneRoute,
+        '$_sceneRoute&action=finalize',
+      ]);
     });
 
     testWidgets('a failed navigation releases the footer', (tester) async {
@@ -760,7 +787,7 @@ void main() {
   });
 
   testWidgets('at 1.6 x the pending box shows its scroll bar and reaches '
-      '«Descartar»', (tester) async {
+      '«⋯»', (tester) async {
     await pumpTrainingsScene(
       tester,
       state: sceneLoaded(),
@@ -774,11 +801,13 @@ void main() {
       ),
     );
     expect(bar.thumbVisibility, isTrue);
-    final discard = find.byKey(const Key('pending-discard-$_sceneExecution'));
-    await tester.ensureVisible(discard);
+    final more = find.byKey(const Key('pending-more-$_sceneExecution'));
+    await tester.ensureVisible(more);
     await tester.pumpAndSettle();
-    expect(tester.hitTestOnBinding(tester.getCenter(discard)).path, isNotEmpty);
-    await tester.tap(discard);
+    expect(tester.hitTestOnBinding(tester.getCenter(more)).path, isNotEmpty);
+    await tester.tap(more);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('pending-discard-$_sceneExecution')));
     await tester.pumpAndSettle();
     // Without a discard service the inspection refuses: a result, no dialog.
     expect(find.byKey(const Key('pending-discard-result')), findsOneWidget);

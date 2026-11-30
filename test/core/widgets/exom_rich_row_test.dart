@@ -176,6 +176,37 @@ void main() {
     handle.dispose();
   });
 
+  // With actions, [ExomRichRow.semanticsLabel] replaces the title and facts
+  // in the merged node; the status line is not hidden from TalkBack and is
+  // read once, after the label.
+  testWidgets('with actions the label replaces the title, status still read once', (
+    tester,
+  ) async {
+    final handle = tester.ensureSemantics();
+    await pumpComponent(
+      tester,
+      ExomRichRow(
+        leading: const ExomRowLeading.date(day: '23', label: 'nov'),
+        title: 'Fuerza',
+        facts: 'Hecho a medias',
+        semanticsLabel: 'Fuerza, 23 de noviembre',
+        status: const ExomSyncStatus(
+          state: ExomSyncState.pendiente,
+          label: 'Pendiente de sincronizar',
+        ),
+        actions: TextButton(onPressed: () {}, child: const Text('Finalizar')),
+      ),
+    );
+    final node = tester.getSemantics(find.text('Fuerza'));
+    expect(node.label, contains('Fuerza, 23 de noviembre'));
+    expect(node.label, contains('Pendiente de sincronizar'));
+    expect('Pendiente de sincronizar'.allMatches(node.label), hasLength(1));
+    expect('Fuerza'.allMatches(node.label), hasLength(1));
+    expect(node.label, isNot(contains('Hecho a medias')));
+    expect(node.label, isNot(contains('Finalizar')));
+    handle.dispose();
+  });
+
   testWidgets('chevron is centred on the row, not on the thumbnail', (
     tester,
   ) async {

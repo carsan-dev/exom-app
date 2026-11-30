@@ -77,6 +77,7 @@ abstract final class ExomIcons {
   static const IconData logout = LucideIcons.logOut;
   static const IconData meal = LucideIcons.utensils;
   static const IconData menu = LucideIcons.menu;
+  static const IconData more = LucideIcons.ellipsis;
   static const IconData mood = LucideIcons.smile;
   static const IconData next = LucideIcons.chevronRight;
   static const IconData note = LucideIcons.stickyNote;

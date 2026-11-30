@@ -146,14 +146,14 @@ void main() {
       // needs to show its actions when that is more, never past 75%.
       final box = tester.getRect(find.byType(SingleChildScrollView).first);
       final firstActions = tester.getRect(
-        find.byKey(const Key('pending-discard-one')),
+        find.byKey(const Key('pending-more-one')),
       );
       expect(box.height,
         lessThanOrEqualTo(math.max(pageHeight * .3, firstActions.bottom - box.top + pendingActionsBottomPadding) + .5),
         reason: 'pending recovery grows only as far as the first session needs');
       expect(box.height, lessThanOrEqualTo(pageHeight * .75));
       expect(firstActions.bottom, lessThanOrEqualTo(box.bottom + .5));
-      expect(find.textContaining('Recovery · 6 de septiembre de 2026'), findsOneWidget);
+      expect(find.text('Recovery'), findsOneWidget);
       expect(find.textContaining('Pendiente de sincronización'), findsOneWidget);
 
       // ACK removes the owner-scoped pending execution while the page stays mounted.
@@ -161,7 +161,7 @@ void main() {
       sync.notify();
       await tester.pumpAndSettle();
       expect(find.byType(TrainingsPage), findsOneWidget);
-      expect(find.textContaining('Recovery · 6 de septiembre de 2026'), findsNothing);
+      expect(find.text('Recovery'), findsNothing);
       expect(find.textContaining('Pendiente de sincronización'), findsNothing);
       expect(repository.requests, isEmpty, reason: 'no detail navigation occurred');
     } finally {
@@ -192,10 +192,11 @@ void main() {
         onSelect: (entry, action) => selected.add('${entry['id']}:$action'),
       ))),
     ));
-    expect(find.text('Tienes 3 entrenamientos pendientes de finalizar'), findsOneWidget);
-    expect(find.textContaining('Strength · 12 de agosto de 2026'), findsNWidgets(2));
-    expect(find.textContaining('Mobility · 5 de septiembre de 2026'), findsOneWidget);
-    expect(find.textContaining('Recovery · 6 de septiembre de 2026'), findsOneWidget);
+    expect(find.text('3 PENDIENTES DE FINALIZAR'), findsOneWidget);
+    expect(find.text('Strength'), findsNWidgets(2));
+    expect(find.text('Mobility'), findsOneWidget);
+    expect(find.text('Recovery'), findsOneWidget);
+    expect(find.textContaining('de agosto de 2026'), findsNothing);
     expect(find.textContaining('Pendiente de sincronización'), findsOneWidget);
     await tester.tap(find.byKey(const Key('pending-continue-one')));
     await tester.pump();
@@ -242,7 +243,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('pending-finalize-four')), findsNothing,
         reason: 'pending sync must not offer an RPE route');
-    await tester.tap(find.byKey(const Key('pending-continue-one')));
+    // The footer continues the first finalizable session: its row has no link.
+    expect(find.byKey(const Key('pending-continue-one')), findsNothing);
+    await tester.tap(find.byKey(const Key('pending-footer-continue')));
     await tester.pumpAndSettle();
     var detail = tester.widget<TrainingDetailPage>(find.byType(TrainingDetailPage));
     expect((detail.trainingId, detail.selectedDate, detail.selectedExecutionId, detail.finalizeSelected),
@@ -271,9 +274,7 @@ void main() {
     router.pop();
     await tester.pumpAndSettle();
     storage.stamp = 'B:2:test';
-    await tester.ensureVisible(find.byKey(const Key('pending-continue-one')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('pending-continue-one')));
+    await tester.tap(find.byKey(const Key('pending-footer-continue')));
     await tester.pumpAndSettle();
     expect(find.byType(TrainingDetailPage), findsNothing);
     expect(repository.requests, ['same:2026-08-12', 'same:2026-08-12', 'other:2026-09-05']);

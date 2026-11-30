@@ -14,6 +14,7 @@ import 'package:exom_app/features/feedback/domain/repositories/feedback_reposito
 import 'package:exom_app/core/services/offline_sync_service.dart';
 import 'package:exom_app/core/utils/async_mutex.dart';
 import 'package:exom_app/core/utils/feedback_preparation_files.dart';
+import 'package:exom_app/core/utils/queue_locks.dart';
 
 enum FeedbackUploadNoticeKind {
   queued,
@@ -49,13 +50,15 @@ class FeedbackUploadQueueService {
   final Stream<bool> _connectivityChanges;
   final StreamController<FeedbackUploadNotice> _notices =
       StreamController<FeedbackUploadNotice>.broadcast();
-  static final AsyncMutex _queueMutex = AsyncMutex();
+  // Shared with the training execution purge (see [QueueLocks]).
+  static final AsyncMutex _queueMutex = QueueLocks.feedbackQueue;
   static final AsyncMutex _runnerMutex = AsyncMutex();
 
   bool _processing = false;
   bool _initialized = false;
   Timer? _timer;
   StreamSubscription<bool>? _connectivitySubscription;
+  StreamSubscription<String>? _executionPurgeSubscription;
   final Map<String, FeedbackUploadNotice> _progress = {};
 
   FeedbackUploadNotice? progressOf(String id) => _progress[id];
@@ -84,6 +87,7 @@ class FeedbackUploadQueueService {
   Future<void> dispose() async {
     _timer?.cancel();
     await _connectivitySubscription?.cancel();
+    await _executionPurgeSubscription?.cancel();
     await _notices.close();
   }
 
@@ -125,6 +129,13 @@ class FeedbackUploadQueueService {
       const Duration(seconds: 30),
       (_) => unawaited(processQueue()),
     );
+    // An explicit training execution discard marks its unsent evidence
+    // `discard_requested`; this queue's sweep removes the files (with retry).
+    _executionPurgeSubscription = _offlineSync.executionPurges.listen(
+      (_) => unawaited(processQueue()),
+    );
+    // Finish a discard interrupted by a crash before any upload is claimed.
+    await _offlineSync.resumeExecutionPurges();
     await processQueue();
   }
 
@@ -601,6 +612,14 @@ class FeedbackUploadQueueService {
         session != null &&
         _storage.sessionStamp == session &&
         _isAuthenticated();
+    // Upload this loop is sending now (see [QueueLocks.sendingFeedbackUploads]).
+    String? sendingId;
+    void settled() {
+      if (sendingId != null) {
+        QueueLocks.sendingFeedbackUploads.remove(sendingId);
+      }
+      sendingId = null;
+    }
     try {
       await _queueMutex.protect(() async {
         final original = _storage.getFeedbackUploadQueue();
@@ -628,8 +647,10 @@ class FeedbackUploadQueueService {
       await _cleanupLegacyCompleted();
       if (!current()) return;
       while (true) {
+        settled();
         if (!current()) break;
         final item = await _claimNext();
+        sendingId = item?['id'] as String?;
         if (!current()) break;
         if (item == null) break;
         final id = item['id'] as String;
@@ -942,6 +963,7 @@ class FeedbackUploadQueueService {
         }
       }
     } finally {
+      settled();
       try {
         if (current()) await _sweepPreparation();
       } finally {
@@ -971,7 +993,20 @@ class FeedbackUploadQueueService {
         'attempts': (queue[index]['attempts'] as int? ?? 0) + 1,
       };
       queue[index] = claimed;
-      await _storage.saveFeedbackUploadQueue(queue);
+      // Listed before the claim is visible; the processing loop clears it
+      // when the attempt settles.
+      final claimedId = claimed['id'];
+      if (claimedId is String) {
+        QueueLocks.sendingFeedbackUploads.add(claimedId);
+      }
+      try {
+        await _storage.saveFeedbackUploadQueue(queue);
+      } catch (_) {
+        if (claimedId is String) {
+          QueueLocks.sendingFeedbackUploads.remove(claimedId);
+        }
+        rethrow;
+      }
       _report(
         FeedbackUploadNotice(
           claimed['id'] as String,

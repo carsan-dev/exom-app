@@ -19,6 +19,7 @@ class ExomIndexItem {
     this.status,
     this.onTap,
     this.titleKey,
+    this.danger = false,
   });
 
   final String title;
@@ -41,6 +42,9 @@ class ExomIndexItem {
   /// Short status after the title (e.g. «3 nuevas»), DM Sans 14 / 600.
   final String? status;
   final VoidCallback? onTap;
+
+  /// Destructive entry: icons, title and status in the error colour.
+  final bool danger;
 }
 
 /// Numbered index (`.x-ixs > .x-ix`): destinations that should not look like
@@ -162,7 +166,7 @@ class _IndexEntry extends StatelessWidget {
             builder: (context, constraints) {
               final titleText = item.title.toUpperCase();
               final titleStyle = ExomType.section.copyWith(
-                color: palette.textPrimary,
+                color: item.danger ? palette.error : palette.textPrimary,
               );
               final numberStyle = ExomIndexNumber.style(
                 palette.data,
@@ -204,7 +208,9 @@ class _IndexEntry extends StatelessWidget {
                         fontSize: 14,
                         fontWeight: FontWeight.w600,
                         height: 1.3,
-                        color: palette.textSecondary,
+                        color: item.danger
+                            ? palette.error
+                            : palette.textSecondary,
                       ),
                     );
               return Row(
@@ -226,7 +232,9 @@ class _IndexEntry extends StatelessWidget {
                               child: Icon(
                                 leading,
                                 size: 22,
-                                color: selected
+                                color: item.danger
+                                    ? palette.error
+                                    : selected
                                     ? palette.textPrimary
                                     : palette.textSecondary,
                               ),
@@ -267,7 +275,11 @@ class _IndexEntry extends StatelessWidget {
                   ],
                   if (icon != null) ...[
                     const SizedBox(width: 14),
-                    Icon(icon, size: 22, color: palette.textPrimary),
+                    Icon(
+                      icon,
+                      size: 22,
+                      color: item.danger ? palette.error : palette.textPrimary,
+                    ),
                   ],
                 ],
               );

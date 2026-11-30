@@ -22,6 +22,8 @@ import 'package:exom_app/core/preferences/app_preferences.dart';
 import 'package:exom_app/core/preferences/app_preferences_cubit.dart';
 import 'package:exom_app/core/storage/local_storage.dart';
 
+import '../week_calendar_fetches.dart';
+
 class _PreferencesStorage extends LocalStorage {
   @override
   ThemeMode getThemeModePreference() => ThemeMode.light;
@@ -72,11 +74,16 @@ class _Repository implements HomeRepository {
 /// It keeps answering pending, as a saved calendar would after the
 /// completion.
 class _Calendar implements CalendarRepository {
-  int requests = 0;
+  /// Months asked, in order.
+  final asked = <(int, int)>[];
+
+  /// Fetches of the current week: each one asks for the one or two months
+  /// the week covers.
+  int get requests => weekCalendarFetches(asked, DateTime.now());
 
   @override
   Future<List<CalendarDayEntity>> getMonthCalendar(int year, int month) async {
-    requests++;
+    asked.add((year, month));
     final now = DateTime.now();
     if (now.year != year || now.month != month) return const [];
     return [

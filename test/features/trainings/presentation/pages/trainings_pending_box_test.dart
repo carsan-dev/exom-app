@@ -1,6 +1,7 @@
 // Entrenar, box of pending sessions (OBS-A and OBS-B of VERIF-FINAL-L5):
 // the box height cap follows a text scale change made while the tab is open,
 // and the notice and the row dates follow the count and the active locale.
+import 'package:exom_app/features/trainings/presentation/widgets/pending_training_executions.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -17,6 +18,11 @@ List<Map<String, dynamic>> _sessions(int count) => [
       'assignment_date': '2026-10-${13 - i}',
     },
 ];
+
+Finder _inBox(String text) => find.descendant(
+  of: find.byType(PendingTrainingExecutions),
+  matching: find.text(text),
+);
 
 Finder get _boxScrollable => find.descendant(
   of: find.byType(Scrollbar).first,
@@ -44,13 +50,8 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
 
     final box = tester.getRect(_boxScrollable);
-    for (final key in ['continue', 'finalize', 'discard']) {
-      final rect = tester.getRect(
-        find.descendant(
-          of: find.byKey(Key('pending-$key-$_first')),
-          matching: find.byType(Text),
-        ),
-      );
+    for (final key in ['finalize', 'more']) {
+      final rect = tester.getRect(find.byKey(Key('pending-$key-$_first')));
       expect(rect.bottom, lessThanOrEqualTo(box.bottom + 0.5), reason: key);
     }
     expect(
@@ -68,12 +69,12 @@ void main() {
       storage: SceneStorage(_sessions(2)),
     );
     await tester.pump(const Duration(milliseconds: 100));
-    expect(
-      find.text('Tienes 2 entrenamientos pendientes de finalizar'),
-      findsOneWidget,
-    );
-    expect(find.textContaining('13 de octubre de 2026'), findsOneWidget);
-    expect(find.textContaining('12 de octubre de 2026'), findsOneWidget);
+    expect(find.text('2 PENDIENTES DE FINALIZAR'), findsOneWidget);
+    // The date box shows day and month; the title no longer repeats the date.
+    expect(_inBox('13'), findsOneWidget);
+    expect(_inBox('12'), findsOneWidget);
+    expect(_inBox('oct'), findsNWidgets(2));
+    expect(find.textContaining('de octubre de 2026'), findsNothing);
     expect(find.textContaining('2026-10-13'), findsNothing);
   });
 
@@ -84,10 +85,7 @@ void main() {
       storage: SceneStorage(_sessions(1)),
     );
     await tester.pump(const Duration(milliseconds: 100));
-    expect(
-      find.text('Tienes un entrenamiento pendiente de finalizar'),
-      findsOneWidget,
-    );
+    expect(find.text('PENDIENTE DE FINALIZAR'), findsOneWidget);
   });
 
   testWidgets('OBS-B en: two sessions read in plural with long dates', (
@@ -100,11 +98,10 @@ void main() {
       locale: const Locale('en'),
     );
     await tester.pump(const Duration(milliseconds: 100));
-    expect(
-      find.text('You have 2 workouts pending completion'),
-      findsOneWidget,
-    );
-    expect(find.textContaining('October 13, 2026'), findsOneWidget);
+    expect(find.text('2 PENDING COMPLETION'), findsOneWidget);
+    expect(_inBox('13'), findsOneWidget);
+    expect(_inBox('Oct'), findsNWidgets(2));
+    expect(find.textContaining('October 13, 2026'), findsNothing);
     expect(find.textContaining('2026-10-13'), findsNothing);
   });
 }

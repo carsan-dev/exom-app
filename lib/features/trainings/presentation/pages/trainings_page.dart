@@ -70,6 +70,10 @@ class _TrainingsViewState extends State<_TrainingsView> {
   /// disabled): the footer acts on the same sessions, so it waits too (I1).
   bool _pendingBusy = false;
 
+  /// Outcome of the last discard: shown above the pending box, outside its
+  /// cap, until it is closed or another discard starts.
+  PendingDiscardNotice? _discardNotice;
+
   /// A pending session is being opened: repeated taps (double tap, row and
   /// footer) are ignored until that navigation ends or fails (I1).
   bool _opening = false;
@@ -126,6 +130,11 @@ class _TrainingsViewState extends State<_TrainingsView> {
     // Day and month in the active locale (es «14/10», en «10/14»).
     final locale = Localizations.localeOf(context).toLanguageTag();
     return DateFormat.Md(locale).format(parsed);
+  }
+
+  void _onDiscardNotice(PendingDiscardNotice? notice) {
+    if (!mounted) return;
+    setState(() => _discardNotice = notice);
   }
 
   void _onPendingBusyChanged(bool busy) {
@@ -246,6 +255,12 @@ class _TrainingsViewState extends State<_TrainingsView> {
   ) {
     return Column(
         children: [
+          // Outside the capped box: it does not count for its height.
+          if (_discardNotice case final notice?)
+            PendingDiscardNoticeBar(
+              notice: notice,
+              onClose: () => setState(() => _discardNotice = null),
+            ),
           if (pending.isNotEmpty)
             ConstrainedBox(
               // 30 % of the page, but never less than what the first session
@@ -284,6 +299,8 @@ class _TrainingsViewState extends State<_TrainingsView> {
                         onSelect: (entry, action) =>
                             _openPending(storage, stamp, entry, action),
                         onBusyChanged: _onPendingBusyChanged,
+                        onNotice: _onDiscardNotice,
+                        footerExecutionId: footerEntry?['id'] as String?,
                       ),
                     ),
                   ),
@@ -345,7 +362,7 @@ class _TrainingsViewState extends State<_TrainingsView> {
           ),
           if (footerEntry != null)
             ExomPinnedFooter(
-              padding: const EdgeInsets.fromLTRB(20, 12, 20, 12),
+              padding: const EdgeInsets.fromLTRB(20, 8, 20, 8),
               child: ExomPrimaryButton(
                 key: const Key('pending-footer-continue'),
                 label: AppLocalizations.of(

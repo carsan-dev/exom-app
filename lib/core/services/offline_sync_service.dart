@@ -11,7 +11,9 @@ import 'package:exom_app/core/api/network_utils.dart';
 import 'package:exom_app/core/storage/local_storage.dart';
 import 'package:exom_app/core/services/pending_progress_overlay.dart';
 import 'package:exom_app/features/trainings/domain/entities/training_entity.dart';
+import 'package:exom_app/core/services/training_execution_discard_planner.dart';
 import 'package:exom_app/core/utils/async_mutex.dart';
+import 'package:exom_app/core/utils/queue_locks.dart';
 
 class _FeedbackDependencyPending implements Exception {
   const _FeedbackDependencyPending();
@@ -105,6 +107,8 @@ class OfflineSyncService {
   static final AsyncMutex _queueMutex = AsyncMutex();
   static final AsyncMutex _syncMutex = AsyncMutex();
   final StreamController<void> _changes = StreamController<void>.broadcast();
+  final StreamController<String> _executionPurges =
+      StreamController<String>.broadcast();
 
   StreamSubscription<bool>? _authSubscription;
   StreamSubscription<bool>? _connectivitySubscription;
@@ -112,6 +116,10 @@ class OfflineSyncService {
   bool _initialized = false;
 
   Stream<void> get changes => _changes.stream;
+
+  /// Execution ids whose unsent work was just purged locally; their evidence
+  /// is `discard_requested` and waits for the feedback queue sweep.
+  Stream<String> get executionPurges => _executionPurges.stream;
 
   OfflineSyncService(
     this._apiClient,
@@ -143,6 +151,9 @@ class OfflineSyncService {
     }
 
     _initialized = true;
+    // A discard interrupted after its commit is finished before anything
+    // reads or rebuilds the queue (its work is already hidden meanwhile).
+    await resumeExecutionPurges();
     await _rebuildFailedActionProgressCaches();
 
     _authSubscription ??= _authenticationChanges().listen((authenticated) {
@@ -168,6 +179,7 @@ class OfflineSyncService {
     await _authSubscription?.cancel();
     await _connectivitySubscription?.cancel();
     await _changes.close();
+    await _executionPurges.close();
   }
 
   /// Wire form of a completion time (C-O1): UTC, millisecond precision, the
@@ -340,6 +352,9 @@ class OfflineSyncService {
   }
 
   Future<void> _syncPendingActionsLocked() async {
+    // Local only (sends nothing): covers an owner signing in again without
+    // a restart while a purge of theirs is pending.
+    await _resumeExecutionPurgesLocked();
     if (!_isAuthenticated()) {
       return;
     }
@@ -417,6 +432,7 @@ class OfflineSyncService {
           failureCode: errorData is Map && errorData['code'] is String
               ? errorData['code'] as String
               : null,
+          provablyNotDelivered: _provablyNotDelivered(error),
         );
       } catch (error) {
         if (_localStorage.sessionStamp != session) break;
@@ -430,6 +446,10 @@ class OfflineSyncService {
               ? 'progress_receipt_missing' : error.toString(),
           retryable: false,
         );
+      } finally {
+        // The attempt is settled (or aborted): from here a persisted
+        // `uploading` of this id is no longer being sent.
+        QueueLocks.sendingProgressActions.remove(id);
       }
     }
   }
@@ -468,6 +488,46 @@ class OfflineSyncService {
     if (changed) _changes.add(null);
   }
 
+  /// Whether the request that failed with [error] provably did not change
+  /// the server: it never connected, or the server answered with a
+  /// definitive rejection (4xx other than 408, and a 409 only with a code the
+  /// API raises after finding no receipt of this operation id).
+  /// Timeouts after connecting, resets, 5xx and receipts are not proof.
+  ///
+  /// `PROGRESS_OPERATION_CONFLICT` is the opposite of proof: the API raises
+  /// it only when a receipt of this operation id already exists (with another
+  /// payload), so an earlier attempt of it was applied (exom-api
+  /// `progress.service.ts`, receipt lookup before the revision check).
+  static bool _provablyNotDelivered(DioException error) {
+    final status = error.response?.statusCode;
+    if (error.response == null) {
+      return error.type == DioExceptionType.connectionError ||
+          error.type == DioExceptionType.connectionTimeout ||
+          error.type == DioExceptionType.badCertificate;
+    }
+    final data = error.response?.data;
+    final code = data is Map ? data['code'] : null;
+    final noReceiptConflict = code == 'PROGRESS_VERSION_CONFLICT' ||
+        code == 'PROGRESS_HISTORY_AMBIGUOUS';
+    return status != null &&
+        status >= 400 &&
+        status < 500 &&
+        status != 408 &&
+        (status != 409 || noReceiptConflict);
+  }
+
+  /// Sticky [progressDeliveryUnknownKey] before a request: from here a crash,
+  /// lost response or failed acknowledgement leaves the action ambiguous.
+  Future<void> _markDeliveryUnknown(Map<String, dynamic> action) async {
+    final id = action['id'];
+    if (id is! String) return;
+    await _mutateById(id, (current) => {
+      ...current,
+      progressDeliveryTrackingKey: 1,
+      progressDeliveryUnknownKey: true,
+    });
+  }
+
   Future<void> _recordReplayFailure(
     String id,
     Map<String, dynamic> action,
@@ -475,6 +535,7 @@ class OfflineSyncService {
     required bool retryable,
     bool retryIndefinitely = false,
     String? failureCode,
+    bool provablyNotDelivered = false,
   }) async {
     var failedPermanently = false;
     await _mutateById(id, (current) {
@@ -485,6 +546,15 @@ class OfflineSyncService {
         retryIndefinitely: retryIndefinitely,
         failureCode: failureCode,
       );
+      // This attempt changed nothing on the server: the action is as
+      // ambiguous as it was before it was claimed ([action] is that claim).
+      if (provablyNotDelivered) {
+        if (action[progressDeliveryUnknownKey] == true) {
+          updated[progressDeliveryUnknownKey] = true;
+        } else {
+          updated.remove(progressDeliveryUnknownKey);
+        }
+      }
       failedPermanently = updated['status'] == 'failed';
       return updated;
     });
@@ -749,112 +819,152 @@ class OfflineSyncService {
     }
   });
 
-  /// Read-only explanation for an execution-specific confirmation UI. The
-  /// command rechecks everything; an eligible inspection is not a reservation.
+  /// Read-only explanation for an execution-specific confirmation UI, with
+  /// the impact (counts and fingerprint) of the unsent work a purge would
+  /// delete. The command rechecks everything; an eligible inspection is not a
+  /// reservation. See [inspectTrainingExecutionDiscardIn].
   TrainingExecutionDiscardResult inspectTrainingExecutionDiscard(
-      TrainingExecutionDiscardRequest request) {
-    TrainingExecutionDiscardResult result(TrainingExecutionDiscardReason reason) =>
-        TrainingExecutionDiscardResult(reason);
-    if (_localStorage.ownerId == null || request.ownerId.isEmpty ||
-        _localStorage.ownerId != request.ownerId) {
-      return result(TrainingExecutionDiscardReason.wrongOwner);
-    }
-    if (_localStorage.sessionStamp != request.sessionStamp) {
-      return result(TrainingExecutionDiscardReason.staleSession);
-    }
-    if (request.executionId.isEmpty || request.trainingId.isEmpty || request.date.isEmpty) {
-      return result(TrainingExecutionDiscardReason.identityMismatch);
-    }
-    if (_localStorage.isTrainingExecutionDiscarded(request.executionId)) {
-      final marker = _localStorage.getCachedMap(
-        'training_execution_discard:${request.executionId}')!;
-      return result(marker['training_id'] == request.trainingId &&
-          marker['assignment_date'] == request.date
-          ? TrainingExecutionDiscardReason.alreadyDiscarded
-          : TrainingExecutionDiscardReason.identityMismatch);
-    }
-    // Namespace ownership, not a guessed legacy owner, proves registry origin.
-    final entries = (_localStorage.getCachedList('training_executions') ?? const [])
-        .whereType<Map>().where((entry) => entry['id'] == request.executionId).toList();
-    if (entries.isEmpty) return result(TrainingExecutionDiscardReason.notFound);
-    if (entries.length != 1 || entries.single['training_id'] != request.trainingId ||
-        entries.single['assignment_date'] != request.date) {
-      return result(TrainingExecutionDiscardReason.identityMismatch);
-    }
-    if (const ['confirmed', 'completed'].contains(entries.single['status'])) {
-      return result(TrainingExecutionDiscardReason.confirmed);
-    }
-    if (!const ['pending', 'pending-finalize', 'pending-sync', 'failed', 'conflict']
-        .contains(entries.single['status'])) {
-      return result(TrainingExecutionDiscardReason.identityMismatch);
-    }
-    final rawQueue = (_localStorage.getCachedList('offline_sync_actions') ?? const [])
-        .whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
-    final target = rawQueue.where((e) => e['training_session_id'] == request.executionId);
-    if (target.any((e) => !_localStorage.ownsEntry(e))) {
-      return result(TrainingExecutionDiscardReason.unknownOwnership);
-    }
-    if (target.any((e) => e['status'] == 'uploading')) {
-      return result(TrainingExecutionDiscardReason.inFlight);
-    }
-    if (target.any((e) => e['type'] == _completeTraining &&
-        (e['training_id'] != request.trainingId || e['date'] != request.date))) {
-      return result(TrainingExecutionDiscardReason.identityMismatch);
-    }
-    // Unbound same-day exercise work cannot safely be attributed to another
-    // execution. Keep it (and every file) intact and explain the refusal.
-    if (rawQueue.any((e) =>
-        (e['training_session_id'] == request.executionId && e['type'] != _completeTraining) ||
-        (e['training_session_id'] == null && e['date'] == request.date &&
-         const [_markExerciseCompleted, _unmarkExerciseCompleted].contains(e['type'])))) {
-      return result(TrainingExecutionDiscardReason.unsentDependencies);
-    }
-    // Draft set data has no durable server receipt here. Do not hide potentially
-    // unsent performance/evidence merely because its queue entry is absent.
-    if (_localStorage.getActiveWorkouts().any((draft) =>
-        (draft.sessionId == request.executionId ||
-         (draft.sessionId == null && draft.trainingId == request.trainingId &&
-          draft.exerciseId.endsWith(':${request.date}'))) &&
-        (draft.completedSets > 0 || draft.completedSetData.isNotEmpty ||
-         draft.completionOperationId != null || draft.lastSetFeedbackClientUploadId != null))) {
-      return result(TrainingExecutionDiscardReason.unsentDependencies);
-    }
-    final feedback = (_localStorage.getCachedList('feedback_upload_queue') ?? const [])
-        .whereType<Map>().toList();
-    final dependencyIds = target.expand((e) =>
-        ((e['depends_on_feedback_ids'] as List?) ?? const []).whereType<String>()).toSet();
-    if (feedback.any((e) => e['status'] != 'completed' &&
-        (e['training_session_id'] == request.executionId ||
-         dependencyIds.contains(e['id']) ||
-         (e['training_session_id'] == null && e['assignment_date'] == request.date &&
-          (e['training_id'] == request.trainingId || e['training_id'] == null)))) ||
-        dependencyIds.any((id) => !feedback.any((e) => e['id'] == id &&
-            e['status'] == 'completed' && _localStorage.ownsEntry(Map<String, dynamic>.from(e))))) {
-      return result(TrainingExecutionDiscardReason.unsentDependencies);
-    }
-    return result(TrainingExecutionDiscardReason.eligible);
-  }
+          TrainingExecutionDiscardRequest request) =>
+      inspectTrainingExecutionDiscardIn(_localStorage, request);
 
-  /// Explicit LOCAL discard only. Never calls HTTP, generic discardAction,
-  /// cache rebasing, evidence cleanup or same-day invalidation.
+  /// Explicit LOCAL discard of an execution with informed consent. Never
+  /// calls HTTP, generic discardAction or same-day invalidation.
+  ///
+  /// Under sync -> progress queue -> feedback queue locks (see [QueueLocks])
+  /// it re-inspects and requires the impact fingerprint the user confirmed
+  /// ([TrainingExecutionDiscardRequest.confirmedFingerprint]; none = only an
+  /// empty impact). The commit point is a v2 purge tombstone: from it on the
+  /// projection hides the execution everywhere and nothing of it is sent.
+  /// The purge then deletes its unsent actions, hands its unsent evidence to
+  /// the feedback discard pipeline and deletes its drafts. A failure after
+  /// the commit is finished by [resumeExecutionPurges]; the discard has
+  /// happened, so it still reports [TrainingExecutionDiscardReason.discarded].
   Future<TrainingExecutionDiscardResult> discardTrainingExecution(
       TrainingExecutionDiscardRequest request) async {
     final initial = inspectTrainingExecutionDiscard(request);
     if (!initial.canDiscard) return initial; // in-flight refusal must not wait
+    if (!_consented(request, initial)) {
+      return const TrainingExecutionDiscardResult(
+          TrainingExecutionDiscardReason.changedSinceConfirmation);
+    }
     try {
       return await _localStorage.sessionTask(() => _syncMutex.protect(() =>
-          _queueMutex.protect(() async {
+          _queueMutex.protect(() => QueueLocks.feedbackQueue.protect(() async {
         final checked = inspectTrainingExecutionDiscard(request);
         if (!checked.canDiscard) return checked;
-        await _localStorage.persistTrainingExecutionDiscard(request);
+        if (!_consented(request, checked)) {
+          return const TrainingExecutionDiscardResult(
+              TrainingExecutionDiscardReason.changedSinceConfirmation);
+        }
+        await _localStorage.persistTrainingExecutionDiscard(request,
+            purgeFingerprint: checked.impact!.fingerprint);
         _changes.add(null);
-        return const TrainingExecutionDiscardResult(TrainingExecutionDiscardReason.discarded);
-      })));
+        try {
+          await _purgeExecutionLocked(request.executionId);
+        } on LocalSessionChanged {
+          // Committed: the owner's next session resumes the purge.
+        } catch (error) {
+          debugPrint('[SYNC] Execution purge deferred cause=${error.runtimeType}');
+        }
+        return const TrainingExecutionDiscardResult(
+            TrainingExecutionDiscardReason.discarded);
+      }))));
     } on LocalSessionChanged {
       return const TrainingExecutionDiscardResult(TrainingExecutionDiscardReason.staleSession);
     } catch (_) {
       return const TrainingExecutionDiscardResult(TrainingExecutionDiscardReason.storageFailure);
     }
+  }
+
+  bool _consented(TrainingExecutionDiscardRequest request,
+      TrainingExecutionDiscardResult inspection) {
+    final fingerprint = inspection.impact?.fingerprint;
+    if (fingerprint == null) return false;
+    return fingerprint == (request.confirmedFingerprint ??
+        emptyTrainingExecutionDiscardFingerprint(request.executionId));
+  }
+
+  /// Finishes the purges of this owner whose tombstone is still pending
+  /// (crash, storage failure or session change after the commit).
+  /// Idempotent and local: it never sends anything nor uses credentials.
+  /// Another owner's pending purge is not touched here: its work stays
+  /// hidden by its tombstone and is purged in that owner's next session.
+  Future<void> resumeExecutionPurges() => _localStorage.withSession(() async {
+    if (_localStorage.ownerId == null ||
+        _localStorage.pendingTrainingExecutionPurgeIds().isEmpty) {
+      return;
+    }
+    await _syncMutex.protect(_resumeExecutionPurgesLocked);
+  });
+
+  /// Caller holds [_syncMutex] (and none of the queue locks).
+  Future<void> _resumeExecutionPurgesLocked() async {
+    try {
+      if (_localStorage.ownerId == null ||
+          _localStorage.pendingTrainingExecutionPurgeIds().isEmpty) {
+        return;
+      }
+      await _queueMutex.protect(() => QueueLocks.feedbackQueue.protect(() async {
+        for (final id in _localStorage.pendingTrainingExecutionPurgeIds()) {
+          final record = _localStorage.trainingExecutionDiscardRecord(id);
+          if (record == null ||
+              record['mode'] != 'purge' ||
+              record['purge_state'] == 'done') {
+            // Index written but tombstone never committed (nothing
+            // happened), or a purge already finished.
+            await _localStorage.forgetTrainingExecutionPurge(id);
+          } else {
+            await _purgeExecutionLocked(id);
+          }
+        }
+      }));
+    } on LocalSessionChanged {
+      rethrow;
+    } catch (error) {
+      // The tombstone keeps everything hidden; the next pass retries.
+      debugPrint('[SYNC] Execution purge resume deferred cause=${error.runtimeType}');
+    }
+  }
+
+  /// Steps after the purge commit, each idempotent; caller holds the sync,
+  /// progress queue and feedback queue locks and a committed v2 tombstone of
+  /// [executionId] exists in this owner's namespace.
+  Future<void> _purgeExecutionLocked(String executionId) async {
+    final record = _localStorage.trainingExecutionDiscardRecord(executionId);
+    if (record == null || record['mode'] != 'purge') return;
+    // 1. Progress actions: removed in one write with the links naming them
+    // released (as [_enqueueAction] writes them). They were never sent, so
+    // the server revision and the rest of the day are untouched.
+    final removed = _localStorage.trainingExecutionQueueEntries(executionId);
+    if (removed.isNotEmpty) {
+      final queue = _localStorage.getPendingSyncActions();
+      for (final entry in removed) {
+        final id = entry['id'];
+        if (id is String) _releaseLinksTo(queue, id);
+      }
+      await _localStorage.savePendingSyncActionsPurgingExecution(
+          queue, executionId);
+    }
+    // 2. Day caches without the optimistic marks of the purged actions.
+    // Always rebuilt for the tombstone's day (idempotent): a crash after
+    // step 1 leaves `removed` empty on resume, and the marks would stay.
+    final dates = {
+      if (record['assignment_date'] is String)
+        record['assignment_date'] as String,
+      ...removed.map((entry) => entry['date']).whereType<String>(),
+    };
+    for (final date in dates) {
+      await _rebuildProgressCachesAfterFailure(date);
+    }
+    // 3. Evidence: to the feedback discard pipeline (files, checkpoints and
+    // preparation leaves are deleted with retry; never uploaded).
+    await _localStorage.requestTrainingExecutionEvidenceDiscard(executionId);
+    // 4. Exercise drafts, completion draft and circuit snapshots.
+    await _localStorage.removeTrainingExecutionDrafts(executionId);
+    // 5. Done; the tombstone stays to refuse late writers.
+    await _localStorage.completeTrainingExecutionPurge(executionId);
+    _changes.add(null);
+    if (!_executionPurges.isClosed) _executionPurges.add(executionId);
   }
 
   Future<void> discardAction(String id) => _localStorage.withSession(() async {
@@ -966,6 +1076,7 @@ class OfflineSyncService {
           throw const _FeedbackDependencyPending();
         }
         final sets = _setPerformancesForReplay(action['sets']);
+        await _markDeliveryUnknown(action);
         final response = await _apiClient.dio.post<dynamic>(
           '/progress/exercises/complete',
           options: options,
@@ -1000,6 +1111,7 @@ class OfflineSyncService {
             'Pending sync action is missing training_exercise_id',
           );
         }
+        await _markDeliveryUnknown(action);
         final response = await _apiClient.dio.delete<dynamic>(
           '/progress/exercises/$trainingExerciseId',
           options: options,
@@ -1017,6 +1129,7 @@ class OfflineSyncService {
               : null,
         );
       case _completeTraining:
+        await _markDeliveryUnknown(action);
         final response = await _apiClient.dio.post<dynamic>(
           '/progress/trainings/complete',
           options: options,
@@ -1048,6 +1161,7 @@ class OfflineSyncService {
         if (mealId == null) {
           throw StateError('Pending sync action is missing meal_id');
         }
+        await _markDeliveryUnknown(action);
         final response = await _apiClient.dio.post<dynamic>(
           '/progress/meals/complete',
           options: options,
@@ -1065,6 +1179,7 @@ class OfflineSyncService {
         if (mealId == null) {
           throw StateError('Pending sync action is missing meal_id');
         }
+        await _markDeliveryUnknown(action);
         final response = await _apiClient.dio.delete<dynamic>(
           '/progress/meals/$mealId',
           options: options,
@@ -1576,8 +1691,14 @@ class OfflineSyncService {
         return next == null || !next.isAfter(DateTime.now());
       });
       if (index < 0) return null;
+      final untracked = queue[index][progressDeliveryTrackingKey] != 1;
       final claimed = {
         ...queue[index],
+        // Delivery tracking starts at this build's first claim, carrying
+        // over what an earlier build's history leaves unknown.
+        if (untracked) progressDeliveryTrackingKey: 1,
+        if (untracked && legacyProgressDeliveryUnknown(queue[index], feedback))
+          progressDeliveryUnknownKey: true,
         'status': 'uploading',
         'claimed_at': DateTime.now().toUtc().toIso8601String(),
       };
@@ -1592,7 +1713,17 @@ class OfflineSyncService {
         queue[priorIndex] = {...prior, 'predecessor_id': claimed['id']};
       }
       queue[index] = claimed;
-      await _persistQueue(queue);
+      // Live sender registry (see [QueueLocks.sendingProgressActions]):
+      // listed before the claim is visible, cleared by the sync loop when
+      // the attempt settles.
+      final claimedId = claimed['id'] as String;
+      QueueLocks.sendingProgressActions.add(claimedId);
+      try {
+        await _persistQueue(queue);
+      } catch (_) {
+        QueueLocks.sendingProgressActions.remove(claimedId);
+        rethrow;
+      }
       _changes.add(null);
       return Map<String, dynamic>.from(claimed);
     });

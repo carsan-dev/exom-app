@@ -9,10 +9,15 @@ import 'package:flutter/material.dart';
 /// Only the painted text is upper case: assistive technology reads [text] in
 /// its original case; the icon is decorative. The text wraps, never ellipsised.
 class ExomKicker extends StatelessWidget {
-  const ExomKicker(this.text, {super.key, this.icon});
+  const ExomKicker(this.text, {super.key, this.icon, this.color});
 
   final String text;
   final IconData? icon;
+
+  /// Colour of the text and the icon; null keeps the secondary text colour
+  /// and the primary one for the icon. A state colour (e.g. pending) always
+  /// goes with its icon and text, never alone.
+  final Color? color;
 
   @override
   Widget build(BuildContext context) {
@@ -27,13 +32,13 @@ class ExomKicker extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
           if (iconData != null) ...[
-            Icon(iconData, size: fontSize * 1.3, color: palette.textPrimary),
+            Icon(iconData, size: fontSize * 1.3, color: color ?? palette.textPrimary),
             SizedBox(width: fontSize * 0.4),
           ],
           Flexible(
             child: Text(
               text.toUpperCase(),
-              style: ExomType.kicker.copyWith(color: palette.textSecondary),
+              style: ExomType.kicker.copyWith(color: color ?? palette.textSecondary),
             ),
           ),
         ],

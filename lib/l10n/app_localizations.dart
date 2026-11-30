@@ -107,8 +107,8 @@ abstract class AppLocalizations {
   /// No description provided for @trainingDiscardTitle.
   ///
   /// In es, this message translates to:
-  /// **'¿Descartar esta sesión local?'**
-  String get trainingDiscardTitle;
+  /// **'¿Descartar la sesión del {day}?'**
+  String trainingDiscardTitle(String day);
 
   /// No description provided for @trainingDiscardIdentity.
   ///
@@ -119,19 +119,19 @@ abstract class AppLocalizations {
   /// No description provided for @trainingDiscardExplanation.
   ///
   /// In es, this message translates to:
-  /// **'Solo se descartará esta sesión local pendiente. Su cierre pendiente, RPE y nota no se enviarán. Los ejercicios guardados en el servidor, las otras sesiones confirmadas y los datos no relacionados no se modificarán. Es un descarte lógico: los registros locales originales se conservan; no es un borrado físico permanente.'**
+  /// **'Esta sesión no tiene nada pendiente de enviar en este móvil. Se quitará de la lista.'**
   String get trainingDiscardExplanation;
 
   /// No description provided for @trainingDiscardConfirm.
   ///
   /// In es, this message translates to:
-  /// **'Descartar sesión local'**
+  /// **'Descartar y borrar'**
   String get trainingDiscardConfirm;
 
   /// No description provided for @trainingDiscardSuccess.
   ///
   /// In es, this message translates to:
-  /// **'Sesión local descartada. Las demás sesiones se conservan.'**
+  /// **'Sesión descartada.'**
   String get trainingDiscardSuccess;
 
   /// No description provided for @trainingDiscardOwner.
@@ -161,14 +161,92 @@ abstract class AppLocalizations {
   /// No description provided for @trainingDiscardInFlight.
   ///
   /// In es, this message translates to:
-  /// **'No se puede descartar mientras hay un envío en curso para esta sesión. Espera a que termine y revisa su estado.'**
+  /// **'Se está enviando algo de esta sesión. Espera a que termine e inténtalo de nuevo.'**
   String get trainingDiscardInFlight;
 
   /// No description provided for @trainingDiscardDependencies.
   ///
   /// In es, this message translates to:
-  /// **'No se puede descartar: hay ejercicios o evidencias pendientes de enviar vinculados a esta sesión. Se conservan para evitar pérdida de datos.'**
+  /// **'No se puede descartar: hay marcas de ese día sin sesión asociada o evidencias de otra sesión. Se conservan para no perder datos.'**
   String get trainingDiscardDependencies;
+
+  /// No description provided for @trainingDiscardConfirmEmpty.
+  ///
+  /// In es, this message translates to:
+  /// **'Descartar'**
+  String get trainingDiscardConfirmEmpty;
+
+  /// No description provided for @trainingDiscardLead.
+  ///
+  /// In es, this message translates to:
+  /// **'Se borrarán de este móvil sin enviarse:'**
+  String get trainingDiscardLead;
+
+  /// Cabecera de las viñetas del descarte cuando algún envío pudo haber llegado ya al servidor.
+  ///
+  /// In es, this message translates to:
+  /// **'Se borrarán de este móvil:'**
+  String get trainingDiscardWillDeleteMixed;
+
+  /// No description provided for @trainingDiscardExercises.
+  ///
+  /// In es, this message translates to:
+  /// **'{count, plural, =1{1 ejercicio} other{{count} ejercicios}}'**
+  String trainingDiscardExercises(int count);
+
+  /// No description provided for @trainingDiscardSets.
+  ///
+  /// In es, this message translates to:
+  /// **'{count, plural, =1{1 serie} other{{count} series}}'**
+  String trainingDiscardSets(int count);
+
+  /// No description provided for @trainingDiscardEvidence.
+  ///
+  /// In es, this message translates to:
+  /// **'{count, plural, =1{1 evidencia} other{{count} evidencias}}'**
+  String trainingDiscardEvidence(int count);
+
+  /// No description provided for @trainingDiscardEvidenceVideo.
+  ///
+  /// In es, this message translates to:
+  /// **'{count, plural, =1{1 evidencia en vídeo} other{{count} evidencias en vídeo}}'**
+  String trainingDiscardEvidenceVideo(int count);
+
+  /// No description provided for @trainingDiscardEvidencePhoto.
+  ///
+  /// In es, this message translates to:
+  /// **'{count, plural, =1{1 foto} other{{count} fotos}}'**
+  String trainingDiscardEvidencePhoto(int count);
+
+  /// No description provided for @trainingDiscardCompletion.
+  ///
+  /// In es, this message translates to:
+  /// **'El cierre pendiente de la sesión (RPE y nota)'**
+  String get trainingDiscardCompletion;
+
+  /// No description provided for @trainingDiscardSentKept.
+  ///
+  /// In es, this message translates to:
+  /// **'Lo que ya se haya enviado se queda en tu historial.'**
+  String get trainingDiscardSentKept;
+
+  /// No description provided for @trainingDiscardPossiblySent.
+  ///
+  /// In es, this message translates to:
+  /// **'{count, plural, =1{1 envío puede haber llegado ya al servidor; si llegó, se queda en tu historial.} other{{count} envíos pueden haber llegado ya al servidor; si llegaron, se quedan en tu historial.}}'**
+  String trainingDiscardPossiblySent(int count);
+
+  /// No description provided for @trainingDiscardIrreversible.
+  ///
+  /// In es, this message translates to:
+  /// **'No se puede deshacer.'**
+  String get trainingDiscardIrreversible;
+
+  /// No description provided for @trainingDiscardChanged.
+  ///
+  /// In es, this message translates to:
+  /// **'La sesión cambió mientras confirmabas. Revísala y vuelve a intentarlo.'**
+  String get trainingDiscardChanged;
 
   /// No description provided for @trainingDiscardFailure.
   ///
@@ -5186,11 +5264,29 @@ abstract class AppLocalizations {
   /// **'Reintentar finalización'**
   String get trainingRetryCompletion;
 
-  /// No description provided for @trainingPendingFinalizeNotice.
+  /// No description provided for @trainingPendingOverline.
   ///
   /// In es, this message translates to:
-  /// **'{count, plural, =1{Tienes un entrenamiento pendiente de finalizar} other{Tienes {count} entrenamientos pendientes de finalizar}}'**
-  String trainingPendingFinalizeNotice(int count);
+  /// **'{count, plural, =1{Pendiente de finalizar} other{{count} pendientes de finalizar}}'**
+  String trainingPendingOverline(int count);
+
+  /// No description provided for @trainingMoreOptions.
+  ///
+  /// In es, this message translates to:
+  /// **'Más opciones'**
+  String get trainingMoreOptions;
+
+  /// No description provided for @trainingDiscardSession.
+  ///
+  /// In es, this message translates to:
+  /// **'Descartar sesión'**
+  String get trainingDiscardSession;
+
+  /// No description provided for @trainingNoticeClose.
+  ///
+  /// In es, this message translates to:
+  /// **'Cerrar aviso'**
+  String get trainingNoticeClose;
 
   /// No description provided for @trainingPendingFinalize.
   ///

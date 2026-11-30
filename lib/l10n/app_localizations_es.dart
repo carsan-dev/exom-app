@@ -12,7 +12,9 @@ class AppLocalizationsEs extends AppLocalizations {
   String get trainingDiscardPending => 'Descartar esta sesión pendiente';
 
   @override
-  String get trainingDiscardTitle => '¿Descartar esta sesión local?';
+  String trainingDiscardTitle(String day) {
+    return '¿Descartar la sesión del $day?';
+  }
 
   @override
   String trainingDiscardIdentity(String name, String date, String id) {
@@ -21,14 +23,13 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get trainingDiscardExplanation =>
-      'Solo se descartará esta sesión local pendiente. Su cierre pendiente, RPE y nota no se enviarán. Los ejercicios guardados en el servidor, las otras sesiones confirmadas y los datos no relacionados no se modificarán. Es un descarte lógico: los registros locales originales se conservan; no es un borrado físico permanente.';
+      'Esta sesión no tiene nada pendiente de enviar en este móvil. Se quitará de la lista.';
 
   @override
-  String get trainingDiscardConfirm => 'Descartar sesión local';
+  String get trainingDiscardConfirm => 'Descartar y borrar';
 
   @override
-  String get trainingDiscardSuccess =>
-      'Sesión local descartada. Las demás sesiones se conservan.';
+  String get trainingDiscardSuccess => 'Sesión descartada.';
 
   @override
   String get trainingDiscardOwner =>
@@ -48,11 +49,103 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get trainingDiscardInFlight =>
-      'No se puede descartar mientras hay un envío en curso para esta sesión. Espera a que termine y revisa su estado.';
+      'Se está enviando algo de esta sesión. Espera a que termine e inténtalo de nuevo.';
 
   @override
   String get trainingDiscardDependencies =>
-      'No se puede descartar: hay ejercicios o evidencias pendientes de enviar vinculados a esta sesión. Se conservan para evitar pérdida de datos.';
+      'No se puede descartar: hay marcas de ese día sin sesión asociada o evidencias de otra sesión. Se conservan para no perder datos.';
+
+  @override
+  String get trainingDiscardConfirmEmpty => 'Descartar';
+
+  @override
+  String get trainingDiscardLead => 'Se borrarán de este móvil sin enviarse:';
+
+  @override
+  String get trainingDiscardWillDeleteMixed => 'Se borrarán de este móvil:';
+
+  @override
+  String trainingDiscardExercises(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count ejercicios',
+      one: '1 ejercicio',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String trainingDiscardSets(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count series',
+      one: '1 serie',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String trainingDiscardEvidence(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count evidencias',
+      one: '1 evidencia',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String trainingDiscardEvidenceVideo(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count evidencias en vídeo',
+      one: '1 evidencia en vídeo',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String trainingDiscardEvidencePhoto(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count fotos',
+      one: '1 foto',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get trainingDiscardCompletion =>
+      'El cierre pendiente de la sesión (RPE y nota)';
+
+  @override
+  String get trainingDiscardSentKept =>
+      'Lo que ya se haya enviado se queda en tu historial.';
+
+  @override
+  String trainingDiscardPossiblySent(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          '$count envíos pueden haber llegado ya al servidor; si llegaron, se quedan en tu historial.',
+      one:
+          '1 envío puede haber llegado ya al servidor; si llegó, se queda en tu historial.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get trainingDiscardIrreversible => 'No se puede deshacer.';
+
+  @override
+  String get trainingDiscardChanged =>
+      'La sesión cambió mientras confirmabas. Revísala y vuelve a intentarlo.';
 
   @override
   String get trainingDiscardFailure =>
@@ -3035,15 +3128,24 @@ class AppLocalizationsEs extends AppLocalizations {
   String get trainingRetryCompletion => 'Reintentar finalización';
 
   @override
-  String trainingPendingFinalizeNotice(int count) {
+  String trainingPendingOverline(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'Tienes $count entrenamientos pendientes de finalizar',
-      one: 'Tienes un entrenamiento pendiente de finalizar',
+      other: '$count pendientes de finalizar',
+      one: 'Pendiente de finalizar',
     );
     return '$_temp0';
   }
+
+  @override
+  String get trainingMoreOptions => 'Más opciones';
+
+  @override
+  String get trainingDiscardSession => 'Descartar sesión';
+
+  @override
+  String get trainingNoticeClose => 'Cerrar aviso';
 
   @override
   String get trainingPendingFinalize => 'Pendiente de finalizar';

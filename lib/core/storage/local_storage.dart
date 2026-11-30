@@ -11,6 +11,7 @@ import 'package:hive_flutter/hive_flutter.dart';
 import 'package:exom_app/core/preferences/app_preferences.dart';
 import 'package:exom_app/features/trainings/data/models/active_workout_hive_model.dart';
 import 'package:exom_app/core/utils/operation_id.dart';
+import 'package:exom_app/core/utils/queue_locks.dart';
 import 'package:exom_app/core/onboarding/onboarding_resolver.dart';
 
 class LocalStorage implements ActiveWorkoutLocalStore {
@@ -159,9 +160,17 @@ class LocalStorage implements ActiveWorkoutLocalStore {
   }
 
   static const _executionDiscardPrefix = 'training_execution_discard:';
+  // Discovery index of purge tombstones still being carried out. Written
+  // before the tombstone (an entry without tombstone is a commit that never
+  // happened and is dropped); preserved by [clearCache].
+  static const _executionPurgesKey = 'training_execution_purges';
 
   bool isTrainingExecutionDiscarded(String? id) => id != null &&
       getCachedMap('$_executionDiscardPrefix$id') != null;
+
+  /// The tombstone of [id] in this owner's namespace, or null.
+  Map<String, dynamic>? trainingExecutionDiscardRecord(String id) =>
+      getCachedMap('$_executionDiscardPrefix$id');
 
   void guardTrainingExecution(String? id) {
     guardSession();
@@ -170,21 +179,176 @@ class LocalStorage implements ActiveWorkoutLocalStore {
     }
   }
 
-  /// One owner-scoped Hive record is the commit point. No multi-key cleanup is
-  /// needed: consumers project this tombstone over queue, registry and drafts.
-  /// Raw records and files remain retained, never turned into cleanup work.
-  /// Call only from the service's sync -> queue critical section after guards.
+  /// One owner-scoped Hive record is the commit point: consumers project this
+  /// tombstone over queues, registry and drafts. A v1 tombstone (no
+  /// [purgeFingerprint]) retains raw records and files forever (RD1). A v2
+  /// purge tombstone (`mode: purge`, `purge_state: pending`) is the durable
+  /// confirmation of an informed discard of the unsent work fingerprinted by
+  /// [purgeFingerprint]: from here on nothing of the execution is sent, and
+  /// `OfflineSyncService` deletes it locally (resumed after a crash).
+  /// Call only from the service's sync -> queue -> feedback queue critical
+  /// section after guards.
   Future<void> persistTrainingExecutionDiscard(
-      TrainingExecutionDiscardRequest request) => sessionTask(() async {
+      TrainingExecutionDiscardRequest request, {String? purgeFingerprint}) =>
+      sessionTask(() async {
     guardTrainingExecution(request.executionId);
     if (ownerId != request.ownerId || sessionStamp != request.sessionStamp) {
       throw const LocalSessionChanged();
     }
+    if (purgeFingerprint != null) {
+      final pending = pendingTrainingExecutionPurgeIds();
+      if (!pending.contains(request.executionId)) {
+        await cacheData(_executionPurgesKey, [...pending, request.executionId]);
+      }
+      guardSession();
+    }
     await cacheData('$_executionDiscardPrefix${request.executionId}', {
       'owner_id': request.ownerId, 'environment': environment,
       'execution_id': request.executionId, 'training_id': request.trainingId,
-      'assignment_date': request.date, 'format_version': 1,
+      'assignment_date': request.date,
+      if (purgeFingerprint == null) 'format_version': 1
+      else ...{
+        'format_version': 2,
+        'mode': 'purge',
+        'purge_state': 'pending',
+        'fingerprint': purgeFingerprint,
+        'discarded_at': DateTime.now().toUtc().toIso8601String(),
+      },
     });
+  });
+
+  /// Execution ids listed in the purge discovery index of this namespace.
+  List<String> pendingTrainingExecutionPurgeIds() =>
+      (getCachedList(_executionPurgesKey) ?? const [])
+          .whereType<String>()
+          .toList(growable: false);
+
+  /// Marks the purge of [id] done (its tombstone stays forever: late writers
+  /// of the execution keep being refused) and drops it from the index.
+  Future<void> completeTrainingExecutionPurge(String id) => sessionTask(() async {
+    final record = trainingExecutionDiscardRecord(id);
+    if (record != null && record['mode'] == 'purge' &&
+        record['purge_state'] != 'done') {
+      await cacheData('$_executionDiscardPrefix$id', {
+        ...record,
+        'purge_state': 'done',
+        'purged_at': DateTime.now().toUtc().toIso8601String(),
+      });
+      guardSession();
+    }
+    await forgetTrainingExecutionPurge(id);
+  });
+
+  /// Drops [id] from the purge discovery index only.
+  Future<void> forgetTrainingExecutionPurge(String id) => sessionTask(() async {
+    final pending = pendingTrainingExecutionPurgeIds();
+    if (!pending.contains(id)) return;
+    await cacheData(_executionPurgesKey,
+        pending.where((entry) => entry != id).toList(growable: false));
+  });
+
+  /// Owned raw progress actions of [executionId], including those hidden by
+  /// its tombstone. Read-only.
+  List<Map<String, dynamic>> trainingExecutionQueueEntries(String executionId) =>
+      (getCachedList(_pendingSyncKey) ?? const [])
+          .whereType<Map>()
+          .map((entry) => Map<String, dynamic>.from(entry))
+          .where((entry) => ownsEntry(entry) &&
+              entry['training_session_id'] == executionId)
+          .toList(growable: false);
+
+  /// Persists the visible progress queue [entries] while dropping, in the
+  /// same write, the owned raw actions of the purged [executionId] (which the
+  /// projection hides). Foreign/unowned records and other discarded
+  /// executions stay retained. Call only under the progress queue lock.
+  Future<void> savePendingSyncActionsPurgingExecution(
+    List<Map<String, dynamic>> entries,
+    String executionId,
+  ) => _saveQueueFor(_pendingSyncKey, entries, ownsEntry,
+      purgeExecution: executionId);
+
+  /// Hands the owned, unconfirmed evidence of the purged [executionId] to the
+  /// feedback queue's discard pipeline (`discard_requested`), in one write:
+  /// it is never claimed for upload again and its files and checkpoints are
+  /// removed with retry by the queue sweep. Confirmed, superseded or already
+  /// discarding rows are left as they are. Returns the ids marked. Call only
+  /// under the feedback queue lock.
+  Future<List<String>> requestTrainingExecutionEvidenceDiscard(
+      String executionId) => sessionTask(() async {
+    final raw = getCachedList(_feedbackUploadQueueKey);
+    if (raw == null) return const <String>[];
+    final marked = <String>[];
+    final rows = raw.map((entry) {
+      if (entry is! Map) return entry;
+      final row = Map<String, dynamic>.from(entry);
+      if (!ownsEntry(row) ||
+          row['training_session_id'] != executionId ||
+          const ['completed', 'superseded'].contains(row['status']) ||
+          row['discard_requested'] == true ||
+          row['discard_cleanup_complete'] == true) {
+        return entry;
+      }
+      if (const ['uploading', 'processing'].contains(row['status']) &&
+          QueueLocks.sendingFeedbackUploads.contains(row['id'])) {
+        // Never reached after a commit (the command refuses live uploads and
+        // nothing hidden is claimed); kept intact if it ever were. Without a
+        // live sender the status is what a crash left: purged like the rest.
+        return entry;
+      }
+      if (row['id'] is String) marked.add(row['id'] as String);
+      return {
+        ...row,
+        'status': 'discarding',
+        'discard_requested': true,
+        'dismissed': true,
+        'discard_reason': 'training_execution_discarded',
+      };
+    }).toList(growable: false);
+    if (marked.isNotEmpty) await cacheData(_feedbackUploadQueueKey, rows);
+    return marked;
+  });
+
+  /// Circuit snapshots (`active_circuit:*:<executionId>`) of this owner,
+  /// keyed by their unscoped key. Keys without an execution suffix (earlier
+  /// builds) are never matched.
+  Map<String, Map<String, dynamic>> activeCircuitStatesOf(String executionId) {
+    final prefix = _key('active_circuit:');
+    final scope = _key('');
+    final states = <String, Map<String, dynamic>>{};
+    for (final key in _cache.keys.whereType<String>()) {
+      if (!key.startsWith(prefix) || !key.endsWith(':$executionId')) continue;
+      final value = _normalize(_cache.get(key));
+      if (value is Map<String, dynamic>) {
+        states[key.substring(scope.length)] = value;
+      }
+    }
+    return states;
+  }
+
+  /// Deletes the local drafts of the purged [executionId]: exercise drafts
+  /// bound to it, its completion draft and its circuit snapshots. Unbound
+  /// (legacy) drafts and other executions are never touched. Idempotent.
+  Future<void> removeTrainingExecutionDrafts(String executionId) =>
+      sessionTask(() async {
+    final scope = _key('');
+    final draftKeys = _activeWorkouts.keys
+        .whereType<String>()
+        .where((key) => key.startsWith(scope) &&
+            _activeWorkouts.get(key)?.sessionId == executionId)
+        .toList(growable: false);
+    if (draftKeys.isNotEmpty) await _activeWorkouts.deleteAll(draftKeys);
+    guardSession();
+    final drafts = getCachedMap(_completionDraftsKey);
+    if (drafts != null && drafts.containsKey(executionId)) {
+      drafts.remove(executionId);
+      await cacheData(_completionDraftsKey, drafts);
+      guardSession();
+    }
+    final circuits = activeCircuitStatesOf(executionId).keys.toList();
+    for (final key in circuits) {
+      await removeCachedData(key);
+      guardSession();
+    }
   });
 
   // An acknowledged execution remains final. Until then the durable, owned
@@ -408,8 +572,16 @@ class LocalStorage implements ActiveWorkoutLocalStore {
   });
 
   // Cache
-  Future<void> cacheData(String key, dynamic value) =>
-      _cache.put(_key(key), value);
+  Future<void> cacheData(String key, dynamic value) {
+    // A circuit page still open on a discarded execution must not resurrect
+    // its snapshot after the purge deleted it; the write is dropped.
+    if (key.startsWith('active_circuit:') && value is Map &&
+        isTrainingExecutionDiscarded(value['training_session_id'] as String?)) {
+      guardSession();
+      return Future<void>.value();
+    }
+    return _cache.put(_key(key), value);
+  }
 
   T? getCachedData<T>(String key) => _cache.get(_key(key)) as T?;
 
@@ -456,6 +628,7 @@ class LocalStorage implements ActiveWorkoutLocalStore {
       _key(_completionDraftsKey),
       _key(_feedbackUploadQueueKey),
       _key(_progressPhotoUploadQueueKey),
+      _key(_executionPurgesKey),
     };
     // Cache clearing never discards queues, evidence or active workouts.
     final keys = _cache.keys
@@ -476,9 +649,26 @@ class LocalStorage implements ActiveWorkoutLocalStore {
         .whereType<Map>()
         .map((entry) => Map<String, dynamic>.from(entry))
         .where(ownsEntry)
-        .where((entry) => entry['type'] != 'complete_training' ||
-            !isTrainingExecutionDiscarded(entry['training_session_id'] as String?))
+        .where((entry) => !_hiddenByDiscard(_pendingSyncKey, entry))
         .toList(growable: true);
+  }
+
+  /// Projection of execution tombstones over the queues. Every progress
+  /// action of a discarded execution is hidden (RD1 only ever left its
+  /// closure; a purge removes them all), so none is claimed, replayed or
+  /// overlaid. Unconfirmed evidence is hidden until the purge hands it to the
+  /// discard pipeline (`discard_requested`); confirmed evidence stays visible.
+  /// Hidden owned records are preserved raw by [_saveQueueFor].
+  bool _hiddenByDiscard(String key, Map<String, dynamic> entry) {
+    final session = entry['training_session_id'];
+    if (session is! String) return false;
+    if (key == _pendingSyncKey) return isTrainingExecutionDiscarded(session);
+    if (key == _feedbackUploadQueueKey) {
+      return entry['status'] != 'completed' &&
+          entry['discard_requested'] != true &&
+          isTrainingExecutionDiscarded(session);
+    }
+    return false;
   }
 
   Future<void> savePendingSyncActions(List<Map<String, dynamic>> actions) =>
@@ -491,6 +681,7 @@ class LocalStorage implements ActiveWorkoutLocalStore {
         .whereType<Map>()
         .map((entry) => Map<String, dynamic>.from(entry))
         .where(ownsEntry)
+        .where((entry) => !_hiddenByDiscard(_feedbackUploadQueueKey, entry))
         .toList(growable: true);
   }
 
@@ -638,24 +829,30 @@ class LocalStorage implements ActiveWorkoutLocalStore {
   Future<void> _saveQueueFor(
     String key,
     List<Map<String, dynamic>> entries,
-    bool Function(Map<String, dynamic>) owns,
-  ) {
+    bool Function(Map<String, dynamic>) owns, {
+    String? purgeExecution,
+  }) {
     // New unsent training work cannot be attached to a locally discarded
-    // execution. Completed feedback and every independent queue remain intact.
+    // execution. Completed feedback, evidence already handed to the discard
+    // pipeline and every independent queue remain writable.
     if (key == _pendingSyncKey || key == _feedbackUploadQueueKey) {
       for (final entry in entries) {
-        if (key == _pendingSyncKey || entry['status'] != 'completed') {
+        if (key == _pendingSyncKey ||
+            (entry['status'] != 'completed' &&
+                entry['discard_requested'] != true)) {
           guardTrainingExecution(entry['training_session_id'] as String?);
         }
       }
     }
     // Queue consumers see a tombstone-filtered projection. Preserve the raw
-    // discarded closures when persisting that projection, just as we preserve
-    // foreign/unowned records; unrelated enqueue/ACK must not erase history.
+    // hidden records of discarded executions when persisting that projection,
+    // just as we preserve foreign/unowned records; unrelated enqueue/ACK must
+    // not erase them. Only the purge of [purgeExecution] drops its own.
     final quarantined = (getCachedList(key) ?? const []).where(
       (entry) => entry is! Map<String, dynamic> || !owns(entry) ||
-          (key == _pendingSyncKey && entry['type'] == 'complete_training' &&
-              isTrainingExecutionDiscarded(entry['training_session_id'] as String?)),
+          (_hiddenByDiscard(key, entry) &&
+              (purgeExecution == null ||
+                  entry['training_session_id'] != purgeExecution)),
     );
     return _cache.put(_key(key), [...quarantined, ...entries]);
   }

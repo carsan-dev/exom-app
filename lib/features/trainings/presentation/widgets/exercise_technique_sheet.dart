@@ -1,4 +1,4 @@
-import 'package:cached_network_image/cached_network_image.dart';
+import 'package:exom_app/core/media/exom_network_image.dart';
 import 'package:exom_app/core/performance/performance_profile.dart';
 import 'package:exom_app/core/theme/app_theme.dart';
 import 'package:exom_app/core/theme/exom_icons.dart';
@@ -184,7 +184,7 @@ class _TechniqueVideo extends StatelessWidget {
                   fit: StackFit.expand,
                   children: [
                     if (url != null && url.isNotEmpty)
-                      CachedNetworkImage(
+                      ExomNetworkImage(
                         imageUrl: url,
                         fit: BoxFit.cover,
                         memCacheWidth: PerformanceProfile.imageCacheWidth(

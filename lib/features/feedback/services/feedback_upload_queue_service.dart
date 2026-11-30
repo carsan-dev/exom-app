@@ -873,6 +873,8 @@ class FeedbackUploadQueueService {
               expired ||
               conflictRenewed ||
               compressionRetryable ||
+              // A multipart body reused by a retry never reached the server.
+              isManagedUploadBodyReplayFailure(error) ||
               error is DioException &&
                   (isOfflineError(error) ||
                       error.response?.statusCode == 429 ||
@@ -902,6 +904,12 @@ class FeedbackUploadQueueService {
             _report(FeedbackUploadNotice(id, FeedbackUploadNoticeKind.failed));
           } else {
             const delays = [30, 120, 600, 3600];
+            var delay = Duration(
+              seconds: delays[(attempts - 1).clamp(0, delays.length - 1)],
+            );
+            // A throttled upload proxy (MF-UP-5) may ask for a longer wait.
+            final serverDelay = managedUploadRetryAfter(error);
+            if (serverDelay != null && serverDelay > delay) delay = serverDelay;
             await _mutateById(
               id,
               (current) => {
@@ -914,17 +922,15 @@ class FeedbackUploadQueueService {
                     : null,
                 'next_attempt_at': DateTime.now()
                     .toUtc()
-                    .add(
-                      Duration(
-                        seconds:
-                            delays[(attempts - 1).clamp(0, delays.length - 1)],
-                      ),
-                    )
+                    .add(delay)
                     .toIso8601String(),
                 'last_error': error is PlatformException
                     ? error.code
                     : conflictRenewed
                     ? managedUploadOperationConflict
+                    // Not a connectivity problem: keep it out of `network_*`.
+                    : isManagedUploadBodyReplayFailure(error)
+                    ? 'upload_local_failure'
                     : error is DioException
                     ? 'network_${error.type.name}_${error.response?.statusCode ?? 0}'
                     : 'upload_local_failure',

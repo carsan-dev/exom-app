@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:exom_app/core/media/exom_network_image.dart';
 import 'package:exom_app/core/theme/app_theme.dart';
 import 'package:exom_app/core/theme/exom_icons.dart';
 import 'package:exom_app/core/theme/spacing.dart';
@@ -274,7 +275,7 @@ class _Avatar extends StatelessWidget {
     final remote = url;
     final ImageProvider? image = path != null
         ? FileImage(File(path))
-        : (remote != null ? NetworkImage(remote) : null);
+        : (remote != null ? exomMediaImageProvider(remote) : null);
     return Semantics(
       button: true,
       enabled: !uploading,

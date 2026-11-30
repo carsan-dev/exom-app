@@ -1,11 +1,11 @@
 import 'dart:io';
 import 'dart:math' as math;
 
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:exom_app/core/api/api_error_helper.dart';
 import 'package:exom_app/core/formatters/figure_format.dart';
 import 'package:exom_app/core/formatters/unit_converters.dart';
 import 'package:exom_app/core/formatters/unit_formatters.dart';
+import 'package:exom_app/core/media/exom_network_image.dart';
 import 'package:exom_app/core/navigation/app_router.dart';
 import 'package:exom_app/core/preferences/app_preferences.dart';
 import 'package:exom_app/core/preferences/app_preferences_cubit.dart';
@@ -599,7 +599,7 @@ class _Avatar extends StatelessWidget {
               color: palette.surfaceElevated,
               child: url == null
                   ? fallback
-                  : CachedNetworkImage(
+                  : ExomNetworkImage(
                       imageUrl: url,
                       fit: BoxFit.cover,
                       errorWidget: (_, _, _) => fallback,

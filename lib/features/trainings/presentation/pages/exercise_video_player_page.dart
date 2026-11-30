@@ -1,6 +1,9 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:dio/dio.dart' show HttpClientAdapter;
+import 'package:exom_app/core/media/media_fallback_url.dart';
+import 'package:exom_app/core/media/r2_reachability.dart';
 import 'package:exom_app/core/theme/app_theme.dart';
 import 'package:exom_app/core/theme/exom_icons.dart';
 import 'package:exom_app/core/theme/exom_motion.dart';
@@ -24,11 +27,26 @@ class ExerciseVideoPlayerPage extends StatefulWidget {
   @visibleForTesting
   final VideoPlayerController Function(Uri uri)? controllerFactory;
 
+  /// R2 breaker (MF-D9); defaults to [R2Reachability.instance].
+  @visibleForTesting
+  final R2Reachability? reachability;
+
+  /// Transport of the R2 probe (MF-D12); tests inject a fake one.
+  @visibleForTesting
+  final HttpClientAdapter? probeAdapter;
+
+  /// API base of the fallback; defaults to the current flavor.
+  @visibleForTesting
+  final String? apiBaseUrl;
+
   const ExerciseVideoPlayerPage({
     super.key,
     required this.title,
     required this.videoUri,
     this.controllerFactory,
+    this.reachability,
+    this.probeAdapter,
+    this.apiBaseUrl,
   });
 
   @override
@@ -89,16 +107,49 @@ class _ExerciseVideoPlayerPageState extends State<ExerciseVideoPlayerPage> {
 
     await previousController?.dispose();
 
-    final factory = widget.controllerFactory;
-    final controller = factory != null
-        ? factory(widget.videoUri)
-        : VideoPlayerController.networkUrl(
-            widget.videoUri,
-            viewType: VideoViewType.platformView,
-          );
+    // MF-D12: with R2 DOWN the API fallback opens directly; otherwise R2 is
+    // tried first and the fallback only after a probe confirms a network
+    // failure. The fallback URI is never stored (MF-D14).
+    final breaker = widget.reachability ?? R2Reachability.instance;
+    final fallbackUrl = MediaFallbackUrl.fallbackFor(
+      widget.videoUri.toString(),
+      apiBaseUrl: widget.apiBaseUrl,
+    );
+    final fallbackUri = fallbackUrl == null ? null : Uri.parse(fallbackUrl);
+    final onFallback =
+        fallbackUri != null && breaker.route() == R2Route.fallback;
+
+    var controller = _createController(
+      onFallback ? fallbackUri : widget.videoUri,
+    );
+    var usingFallback = onFallback;
 
     try {
-      await controller.initialize();
+      try {
+        await controller.initialize();
+        // R2 answered: closes a half-open breaker (MF-D9).
+        if (!onFallback && fallbackUri != null) breaker.reportReachable();
+      } catch (error) {
+        if (onFallback || fallbackUri == null) rethrow;
+        final probe = await probeR2(
+          widget.videoUri,
+          adapter: widget.probeAdapter,
+        );
+        switch (probe) {
+          case R2ProbeResult.reachable:
+            breaker.reportReachable();
+            rethrow;
+          case R2ProbeResult.inconclusive:
+            rethrow;
+          case R2ProbeResult.unreachable:
+            breaker.markDown();
+        }
+        if (!mounted) rethrow;
+        await controller.dispose();
+        controller = _createController(fallbackUri);
+        usingFallback = true;
+        await controller.initialize();
+      }
       await controller.play();
 
       if (!mounted) {
@@ -113,6 +164,9 @@ class _ExerciseVideoPlayerPageState extends State<ExerciseVideoPlayerPage> {
       });
       _armIdleTimer();
     } catch (error) {
+      // The fallback failed too: R2 may be fine (device was offline), so the
+      // next load tries it first again.
+      if (usingFallback) breaker.reset();
       await controller.dispose();
 
       if (!mounted) return;
@@ -122,6 +176,16 @@ class _ExerciseVideoPlayerPageState extends State<ExerciseVideoPlayerPage> {
         _isInitializing = false;
       });
     }
+  }
+
+  VideoPlayerController _createController(Uri uri) {
+    final factory = widget.controllerFactory;
+    return factory != null
+        ? factory(uri)
+        : VideoPlayerController.networkUrl(
+            uri,
+            viewType: VideoViewType.platformView,
+          );
   }
 
   /// (Re)starts the idle countdown. With a screen reader active the controls
@@ -586,9 +650,7 @@ class _ExerciseVideoPlayerPageState extends State<ExerciseVideoPlayerPage> {
                     height: 56,
                   ),
                   icon: Icon(
-                    value.isPlaying
-                        ? ExomIcons.pause
-                        : ExomIcons.play,
+                    value.isPlaying ? ExomIcons.pause : ExomIcons.play,
                   ),
                 ),
                 const SizedBox(width: ExomSpacing.md),
@@ -964,11 +1026,7 @@ class _SpeedPill extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(
-            ExomIcons.fastForward,
-            color: palette.textPrimary,
-            size: 18,
-          ),
+          Icon(ExomIcons.fastForward, color: palette.textPrimary, size: 18),
           const SizedBox(width: ExomSpacing.xs),
           Text(
             '2×',

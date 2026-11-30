@@ -1,5 +1,5 @@
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
+import 'package:exom_app/core/media/exom_network_image.dart';
 import 'package:exom_app/core/performance/performance_profile.dart';
 import 'package:exom_app/core/theme/app_theme.dart';
 import 'package:exom_app/core/theme/spacing.dart';
@@ -66,7 +66,7 @@ class HomeSessionPhoto extends StatelessWidget {
           final width = constraints.hasBoundedWidth
               ? constraints.maxWidth
               : MediaQuery.sizeOf(context).width;
-          return CachedNetworkImage(
+          return ExomNetworkImage(
             imageUrl: url,
             memCacheWidth: PerformanceProfile.imageCacheWidth(context, width),
             imageBuilder: (context, provider) => _frame(

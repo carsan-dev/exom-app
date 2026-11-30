@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:cached_network_image/cached_network_image.dart';
+import 'package:exom_app/core/media/exom_network_image.dart';
 import 'package:exom_app/core/theme/exom_icons.dart';
 import 'package:flutter/material.dart';
 import 'package:exom_app/core/api/api_error_helper.dart';
@@ -896,7 +896,7 @@ class _MealThumb extends StatelessWidget {
           borderRadius: BorderRadius.circular(4),
           child: url == null || url.isEmpty
               ? fallback
-              : CachedNetworkImage(
+              : ExomNetworkImage(
                   imageUrl: url,
                   width: size,
                   height: size,

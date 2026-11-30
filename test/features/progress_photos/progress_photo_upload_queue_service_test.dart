@@ -473,6 +473,66 @@ void main() {
     expect(storage.all[2]['next_attempt_at'], queued['next_attempt_at']);
     expect(storage.all[3]['next_attempt_at'], queued['next_attempt_at']);
   });
+
+  // MF-UP-5: the upload proxy's cap or kill switch answers 503/429.
+  for (final status in [503, 429]) {
+    test('$status from the upload proxy stays retryable and honours Retry-After', () async {
+      final options = RequestOptions(path: '/uploads/sessions/same/file');
+      repository.uploadError = DioException.badResponse(
+        statusCode: status,
+        requestOptions: options,
+        response: Response(
+          requestOptions: options,
+          statusCode: status,
+          data: {'code': 'UPLOAD_PROXY_BUSY'},
+          headers: Headers.fromMap({
+            'retry-after': ['900'],
+          }),
+        ),
+      );
+      final queue = service();
+      await enqueue(queue);
+      await queue.processQueue();
+      final item = storage.all.single;
+      expect(item['status'], 'queued');
+      expect(item['last_error'], 'UPLOAD_PROXY_BUSY');
+      expect(await File(item['file_path'] as String).exists(), isTrue);
+      final delay = DateTime.parse(item['next_attempt_at'] as String)
+          .difference(DateTime.now());
+      // First attempt backs off 30 s; the server asked for 15 min.
+      expect(delay.inSeconds, inInclusiveRange(880, 900));
+
+      repository.uploadError = null;
+      await queue.retry(item['id'] as String);
+      expect(storage.all.single['status'], 'completed');
+      expect(repository.createdUploads, hasLength(1));
+    });
+  }
+
+  test('a multipart body that could not be resent stays retryable', () async {
+    // A finalized FormData reused by a retry: nothing reached the server.
+    final form = FormData.fromMap({'file': MultipartFile.fromBytes([1])});
+    form.finalize();
+    repository.uploadError = DioException(
+      requestOptions: RequestOptions(
+        path: '/uploads/sessions/same/file',
+        data: form,
+      ),
+      error: StateError('The FormData has already been finalized.'),
+    );
+    final queue = service();
+    await enqueue(queue);
+    await queue.processQueue();
+    final item = storage.all.single;
+    expect(item['status'], 'queued');
+    expect(item['next_attempt_at'], isNotNull);
+    expect(await File(item['file_path'] as String).exists(), isTrue);
+
+    repository.uploadError = null;
+    await queue.retry(item['id'] as String);
+    expect(storage.all.single['status'], 'completed');
+    expect(repository.createdUploads, hasLength(1));
+  });
 }
 
 Map<String, Object?> stableIds(Map<String, dynamic> entry) => {

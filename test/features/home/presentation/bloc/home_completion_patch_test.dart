@@ -15,6 +15,8 @@ import 'package:exom_app/features/home/domain/usecases/get_home_summary_usecase.
 import 'package:exom_app/features/home/presentation/bloc/home_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../week_calendar_fetches.dart';
+
 const _stamp = 'owner:1:test';
 
 class _Repository implements HomeRepository {
@@ -43,11 +45,16 @@ class _Calendar implements CalendarRepository {
   _Calendar({this.mode = 'ALL'});
 
   final String mode;
-  int requests = 0;
+  /// Months asked, in order.
+  final asked = <(int, int)>[];
+
+  /// Fetches of the current week: each one asks for the one or two months
+  /// the week covers.
+  int get requests => weekCalendarFetches(asked, DateTime.now());
 
   @override
   Future<List<CalendarDayEntity>> getMonthCalendar(int year, int month) async {
-    requests++;
+    asked.add((year, month));
     final now = DateTime.now();
     if (now.year != year || now.month != month) return const [];
     return [

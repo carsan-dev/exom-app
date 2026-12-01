@@ -6,6 +6,13 @@
 // fields. Also: the exercise name on the set sheet (kicker, E4 pending) and
 // the sheets repainting on a theme change while open (E4-O4). The circuit is
 // unchanged here (E3c): its set sheet has no kicker.
+//
+// Since the video is recorded before the last set (sketch
+// `ultima-serie-video`, see active_exercise_last_set_video_first_test.dart),
+// the 2.0.3 sheet flow below is reached through «Registrar sin vídeo» on the
+// last set; once that set is typed and waits for its video, «Registrar
+// serie» goes straight to the video sheet, as before. The band of the last
+// set has its own copy («Graba esta serie», frame B) and no switch.
 import 'dart:ui' as ui;
 
 import 'package:exom_app/core/theme/app_theme.dart';
@@ -44,6 +51,7 @@ const _cancel = Key('last-set-video-cancel');
 const _change = Key('last-set-video-change');
 const _comment = Key('last-set-video-comment');
 const _use = Key('last-set-video-use');
+const _withoutVideo = Key('last-set-register-without-video');
 
 /// Set [current] of 3 executing, the previous ones saved.
 ActiveWorkoutHiveModel _seedAt(int current) => ActiveWorkoutHiveModel(
@@ -100,9 +108,9 @@ Future<ActiveExerciseHandle> _pumpVideo(
   return h;
 }
 
-/// «Registrar serie» → «Guardar serie» on the last set: the video sheet.
+/// «Registrar sin vídeo» → «Guardar serie» on the last set: the video sheet.
 Future<void> _saveLastSet(WidgetTester tester) async {
-  await tester.tap(find.byKey(const ValueKey('footer-executing')));
+  await tester.tap(find.byKey(_withoutVideo));
   await _frames(tester, 3);
   await tester.tap(find.byKey(const Key('set-sheet-save')));
   await _frames(tester, 6);

@@ -159,11 +159,15 @@ void main() {
     _expectNoFailures();
   });
 
+  // Sketch `ultima-serie-video`: the band with «Recordármelo» is the one of
+  // the set before the last (frame A); on the last set itself (frame B) the
+  // band has no switch, checked below. Before, the switch was also in the
+  // band of the last set, so this layout was checked there.
   for (final weights in [true, false]) {
     testWidgets('last-set band on (weights: $weights): kicker, message and '
         '«Recordármelo» on the page margins, no rule inside, no empty strip '
         'before it and the g8 / mt24 rhythm', (tester) async {
-      await _pump(tester, current: 3, video: true, weights: weights);
+      await _pump(tester, current: 2, video: true, weights: weights);
       final l10n = _l10n(tester);
       _expectExecutingSections(tester, l10n);
       final band = tester.getRect(find.byKey(_band));
@@ -173,7 +177,7 @@ void main() {
           matching: find.byType(ExomKicker),
         ),
       );
-      final message = tester.getRect(find.text(l10n.currentLastSetMessage));
+      final message = tester.getRect(find.text(l10n.upcomingLastSetMessage));
       final row = tester.getRect(
         find.descendant(
           of: find.byKey(_band),
@@ -219,6 +223,56 @@ void main() {
       _check(series.top - band.bottom, equals(24), 'series.top-band.bottom');
 
       // No separator crosses the band between its own top and bottom rules.
+      final inside = probeFullWidthRules(
+        tester,
+        _scroll,
+        _width,
+      ).where((rule) => rule.y > band.top + 1.5 && rule.y < band.bottom - 1.5);
+      for (final rule in inside) {
+        _failures.add('rule inside the band: $rule');
+      }
+      _expectRules(tester);
+      _expectNoFailures();
+    });
+
+    testWidgets('last set without video (frame B, weights: $weights): kicker '
+        'and message on the page margins, no switch, no rule inside and the '
+        'g8 / mt24 rhythm', (tester) async {
+      await _pump(tester, current: 3, video: true, weights: weights);
+      final l10n = _l10n(tester);
+      _expectExecutingSections(tester, l10n);
+      final band = tester.getRect(find.byKey(_band));
+      final kicker = tester.getRect(
+        find.descendant(
+          of: find.byKey(_band),
+          matching: find.byType(ExomKicker),
+        ),
+      );
+      final message = tester.getRect(find.text(l10n.currentLastSetMessage));
+      final series = tester.getRect(_kicker(l10n.sets));
+      expect(
+        find.descendant(
+          of: find.byKey(_band),
+          matching: find.byType(ExomSwitchRow),
+        ),
+        findsNothing,
+      );
+      _check(kicker.left, equals(_start), 'band.kicker.left');
+      _check(message.left, equals(_start), 'band.message.left');
+      _check(message.right, lessThanOrEqualTo(_end), 'band.message.right');
+      _check(band.width, equals(_width), 'band.width');
+      _check(kicker.top - band.top, equals(20), 'band.kicker.top-band.top');
+      _check(
+        message.top - kicker.bottom,
+        equals(8),
+        'message.top-kicker.bottom',
+      );
+      _check(
+        band.bottom - message.bottom,
+        equals(20),
+        'band.bottom-message.bottom',
+      );
+      _check(series.top - band.bottom, equals(24), 'series.top-band.bottom');
       final inside = probeFullWidthRules(
         tester,
         _scroll,

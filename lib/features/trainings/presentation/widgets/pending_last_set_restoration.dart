@@ -13,7 +13,9 @@ import 'package:image_picker/image_picker.dart';
 typedef LastSetLostVideoData = Future<LostDataResponse> Function();
 
 /// The last set of the active exercise that is saved but still waiting for
-/// its video (P-E3b-1), as kept in Android's saved instance state.
+/// its video (P-E3b-1), as kept in Android's saved instance state; or, with
+/// [hasPerformance] false, only the video of the last set recorded or chosen
+/// before the set is logged (nothing typed yet, [PendingLastSetEntry.videoOnly]).
 ///
 /// It is not attributed to anyone by itself: [ownerId] and [environment] are
 /// checked against the current account before the page uses it. It holds no
@@ -37,7 +39,28 @@ class PendingLastSetEntry {
     this.picking = false,
     this.videoPath,
     this.videoLost = false,
+    this.hasPerformance = true,
   });
+
+  /// Only the video of the last set, before its values are typed: no reps,
+  /// seconds, weight nor RIR.
+  const PendingLastSetEntry.videoOnly({
+    required this.ownerId,
+    required this.environment,
+    required this.trainingId,
+    required this.trainingExerciseId,
+    required this.assignmentDate,
+    required this.sessionId,
+    required this.setNumber,
+    this.picking = false,
+    this.videoPath,
+    this.videoLost = false,
+  }) : reps = null,
+       seconds = null,
+       weightKg = null,
+       rir = null,
+       skipped = false,
+       hasPerformance = false;
 
   static const int version = 1;
 
@@ -63,6 +86,11 @@ class PendingLastSetEntry {
   /// The picker reported an error (or an unusable result, or no answer in
   /// time) when recovering.
   final bool videoLost;
+
+  /// False for a video-only entry: the set values were not typed yet, so
+  /// [performance] means nothing. Stored as `video_only`; an entry without
+  /// that key (written before it existed) has its values.
+  final bool hasPerformance;
 
   ({int? reps, int? seconds, double? weight, int? rir, bool skipped})
   get performance => (
@@ -124,6 +152,7 @@ class PendingLastSetEntry {
     picking: picking ?? this.picking,
     videoPath: clearVideoPath ? null : videoPath ?? this.videoPath,
     videoLost: videoLost ?? this.videoLost,
+    hasPerformance: hasPerformance,
   );
 
   Map<String, Object?> toJson() => {
@@ -143,6 +172,7 @@ class PendingLastSetEntry {
     'picking': picking,
     'video_path': videoPath,
     'video_lost': videoLost,
+    if (!hasPerformance) 'video_only': true,
   };
 
   /// Null for anything that is not a version-1 entry.
@@ -163,6 +193,7 @@ class PendingLastSetEntry {
     final picking = json['picking'];
     final videoPath = json['video_path'];
     final videoLost = json['video_lost'];
+    final videoOnly = json['video_only'];
     if (ownerId is! String ||
         environment is! String ||
         trainingId is! String ||
@@ -177,7 +208,8 @@ class PendingLastSetEntry {
         skipped is! bool ||
         picking is! bool ||
         (videoPath != null && videoPath is! String) ||
-        videoLost is! bool) {
+        videoLost is! bool ||
+        (videoOnly != null && videoOnly is! bool)) {
       return null;
     }
     return PendingLastSetEntry(
@@ -196,6 +228,7 @@ class PendingLastSetEntry {
       picking: picking,
       videoPath: videoPath as String?,
       videoLost: videoLost,
+      hasPerformance: videoOnly != true,
     );
   }
 

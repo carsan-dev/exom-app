@@ -272,6 +272,7 @@ class CircuitQueue extends Fake implements FeedbackUploadQueueService {
       trainingExerciseId: trainingExerciseId,
       assignmentDate: assignmentDate,
       sessionId: sessionId,
+      exerciseName: exerciseName,
     ));
     return 'fb-${calls.length}';
   }

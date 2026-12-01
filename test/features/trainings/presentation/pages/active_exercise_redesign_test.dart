@@ -978,7 +978,14 @@ void main() {
     expect(find.byKey(const Key('last-set-video-record')), findsNothing);
     expect(find.byKey(const Key('exom-sheet-panel')), findsNothing);
 
-    await _openSheet(tester);
+    // Since the video is recorded before the last set (sketch
+    // `ultima-serie-video`), the last set offers «Grabar serie» first; the
+    // set-then-video flow checked here is «Registrar sin vídeo».
+    await tester.tap(
+      find.byKey(const Key('last-set-register-without-video')),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
     await _saveSheet(tester);
     await _settleFrames(tester);
     // The video sheet opens after the set sheet is gone; no set yet.

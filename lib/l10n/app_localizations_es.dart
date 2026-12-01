@@ -3398,11 +3398,52 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get upcomingLastSetMessage =>
-      'La siguiente es la última serie. Necesitarás adjuntar su vídeo para completar el ejercicio.';
+      'La siguiente es la última serie. Tendrás que grabarla.';
 
   @override
   String get currentLastSetMessage =>
-      'Esta es la última serie. Al guardarla podrás grabar el vídeo.';
+      'Coloca el móvil y graba la serie completa. Después la registrarás.';
+
+  @override
+  String get currentLastSetTitle => 'Graba esta serie';
+
+  @override
+  String get typedLastSetVideoTitle => 'Falta el vídeo';
+
+  @override
+  String get typedLastSetVideoMessage =>
+      'Serie anotada. Adjunta su vídeo para guardarla y completar el ejercicio.';
+
+  @override
+  String get lastSetRecordSet => 'Grabar serie';
+
+  @override
+  String get lastSetUploadFromGallery => 'Subir de galería';
+
+  @override
+  String get lastSetRegisterWithoutVideo => 'Registrar sin vídeo';
+
+  @override
+  String get lastSetVideoReady => 'Vídeo listo';
+
+  @override
+  String lastSetVideoReadyWithDurationA11y(String duration) {
+    return 'Vídeo listo, duración $duration';
+  }
+
+  @override
+  String get lastSetVideoRetake => 'Repetir';
+
+  @override
+  String get lastSetVideoRemove => 'Quitar';
+
+  @override
+  String get lastSetVideoSendsOnSave =>
+      'El vídeo se enviará al guardar la serie.';
+
+  @override
+  String get lastSetVideoSaveError =>
+      'No se pudo guardar el vídeo. La serie no se ha registrado; inténtalo de nuevo.';
 
   @override
   String get understood => 'Entendido';
@@ -4670,6 +4711,11 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String activeExerciseSetChipDoneA11y(int setNumber, String value) {
     return 'Serie $setNumber: $value, guardada en este móvil';
+  }
+
+  @override
+  String activeExerciseSetChipPendingVideoA11y(int setNumber, String value) {
+    return 'Serie $setNumber: $value, pendiente de su vídeo';
   }
 
   @override

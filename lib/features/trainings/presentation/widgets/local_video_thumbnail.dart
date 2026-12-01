@@ -115,18 +115,23 @@ String formatClipDuration(Duration duration) {
 /// Owns at most one [LocalVideoPreview]: a new [file] releases the previous
 /// one before opening the next, and unmounting releases it, also while it is
 /// still initializing. [onDuration] gets the clip's duration when it is known
-/// and positive.
+/// and positive. [width] and [height] default to the 56 dp box; the
+/// ready-video card of the active exercise uses a 3:4 box.
 class LocalVideoThumbnail extends StatefulWidget {
   const LocalVideoThumbnail({
     super.key,
     required this.file,
     this.previewFactory = createPlayerLocalVideoPreview,
     this.onDuration,
+    this.width = 56,
+    this.height = 56,
   });
 
   final File file;
   final LocalVideoPreviewFactory previewFactory;
   final ValueChanged<Duration>? onDuration;
+  final double width;
+  final double height;
 
   @override
   State<LocalVideoThumbnail> createState() => _LocalVideoThumbnailState();
@@ -230,8 +235,8 @@ class _LocalVideoThumbnailState extends State<LocalVideoThumbnail> {
     final preview = _preview;
     return ExcludeSemantics(
       child: Container(
-        width: 56,
-        height: 56,
+        width: widget.width,
+        height: widget.height,
         decoration: BoxDecoration(
           border: Border.all(color: palette.borderSoft),
           borderRadius: BorderRadius.circular(2),

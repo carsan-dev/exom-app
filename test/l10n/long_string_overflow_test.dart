@@ -876,15 +876,17 @@ void main() {
         for (final scene in const [
           'band on',
           'band last',
+          'band typed',
           'band off',
           'video sheet',
           'video chosen',
+          'video ready',
         ]) {
           testWidgets(
             'at ${width.toInt()}dp, ${scale}x, ${locale.languageCode}, $scene',
             (tester) async {
               mockVideoPicker(tester, (_) async => '/tmp/serie.mp4');
-              final sheet = scene.startsWith('video');
+              final sheet = scene == 'video sheet' || scene == 'video chosen';
               await pumpActiveExercise(
                 tester,
                 initialWeightKg: 62.5,
@@ -893,8 +895,18 @@ void main() {
                   SetPerformance(setNumber: 2, reps: 8, weightKg: 60, rir: 2),
                   SetPerformance(setNumber: 3, reps: 8, weightKg: 60, rir: 2),
                 ],
-                // «band last»: the band on the last set itself (r3, D1).
-                seed: seed(sheet || scene == 'band last' ? 3 : 2),
+                // «band last»: the band on the last set itself (r3, D1), with
+                // the footer «Grabar serie» / «Subir de galería» /
+                // «Registrar sin vídeo»; «video ready»: the card «Vídeo
+                // listo» of a video recorded before the set.
+                seed: seed(
+                  sheet ||
+                          scene == 'band last' ||
+                          scene == 'band typed' ||
+                          scene == 'video ready'
+                      ? 3
+                      : 2,
+                ),
                 exercise: current,
                 trainingExercises: const [current],
                 requiresLastSetVideo: true,
@@ -909,7 +921,14 @@ void main() {
                 textScaler: AndroidNonlinearTextScaler(scale),
               );
               await frames(tester);
-              if (!sheet) {
+              if (scene == 'video ready') {
+                await tester.tap(find.byKey(const Key('last-set-record')));
+                await frames(tester);
+                expect(
+                  find.byKey(const Key('last-set-ready-video')),
+                  findsOneWidget,
+                );
+              } else if (!sheet) {
                 expect(
                   find.byKey(
                     Key(
@@ -932,9 +951,31 @@ void main() {
                   findsOneWidget,
                 );
               }
-              if (sheet) {
+              if (scene == 'band typed') {
+                // «Registrar sin vídeo», then the video sheet cancelled: the
+                // band says the set is noted and the chip shows its values.
                 await tester.tap(
-                  find.byKey(const ValueKey('footer-executing')),
+                  find.byKey(const Key('last-set-register-without-video')),
+                );
+                await frames(tester, 3);
+                await tester.tap(find.byKey(const Key('set-sheet-save')));
+                await frames(tester, 6);
+                await tester.tap(find.byKey(const Key('last-set-video-cancel')));
+                await frames(tester, 6);
+                final band = find.byKey(const Key('last-set-video-reminder'));
+                final l10n = AppLocalizations.of(tester.element(band));
+                expect(
+                  find.descendant(
+                    of: band,
+                    matching: find.text(l10n.typedLastSetVideoMessage),
+                  ),
+                  findsOneWidget,
+                );
+              }
+              if (sheet) {
+                // The set-then-video flow is «Registrar sin vídeo» now.
+                await tester.tap(
+                  find.byKey(const Key('last-set-register-without-video')),
                 );
                 await frames(tester, 3);
                 await tester.tap(find.byKey(const Key('set-sheet-save')));

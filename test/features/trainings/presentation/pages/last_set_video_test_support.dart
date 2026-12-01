@@ -19,6 +19,7 @@ typedef EnqueueCall = ({
   String? trainingExerciseId,
   String? assignmentDate,
   String? sessionId,
+  String? exerciseName,
 });
 
 class RecordingVideoQueue extends Fake implements FeedbackUploadQueueService {
@@ -51,6 +52,7 @@ class RecordingVideoQueue extends Fake implements FeedbackUploadQueueService {
       trainingExerciseId: trainingExerciseId,
       assignmentDate: assignmentDate,
       sessionId: sessionId,
+      exerciseName: exerciseName,
     ));
     return 'fb-${calls.length}';
   }

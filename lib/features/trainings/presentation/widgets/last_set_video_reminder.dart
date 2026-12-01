@@ -29,6 +29,7 @@ class LastSetVideoReminder extends StatelessWidget {
     required this.message,
     required this.onChanged,
     this.joinsPrevious = false,
+    this.showSwitch = true,
   });
 
   final bool enabled;
@@ -42,6 +43,11 @@ class LastSetVideoReminder extends StatelessWidget {
 
   /// True when the reminder directly follows a ruled block (no gap above).
   final bool joinsPrevious;
+
+  /// False hides «Recordármelo» inside the band (sketch `ultima-serie-video`,
+  /// frame B: on the last set itself the band goes with the record actions).
+  /// The minimal line, when the reminder is off, always has its switch.
+  final bool showSwitch;
 
   @override
   Widget build(BuildContext context) {
@@ -96,13 +102,15 @@ class LastSetVideoReminder extends StatelessWidget {
               ),
             ),
           ),
-          const SizedBox(height: ExomSpacing.sm),
-          ExomSwitchRow(
-            label: l10n.lastSetVideoRemindMe,
-            value: true,
-            onChanged: onChanged,
-            topRule: false,
-          ),
+          if (showSwitch) ...[
+            const SizedBox(height: ExomSpacing.sm),
+            ExomSwitchRow(
+              label: l10n.lastSetVideoRemindMe,
+              value: true,
+              onChanged: onChanged,
+              topRule: false,
+            ),
+          ],
         ],
       ),
     );

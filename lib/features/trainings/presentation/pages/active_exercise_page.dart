@@ -36,9 +36,11 @@ import 'package:exom_app/features/trainings/presentation/pages/exercise_video_pl
 import 'package:exom_app/features/trainings/presentation/widgets/active_exercise_set_chips.dart';
 import 'package:exom_app/features/trainings/presentation/widgets/discard_foreign_progress_dialog.dart';
 import 'package:exom_app/features/trainings/presentation/widgets/exercise_technique_sheet.dart';
+import 'package:exom_app/features/trainings/presentation/widgets/last_set_ready_video_card.dart';
 import 'package:exom_app/features/trainings/presentation/widgets/last_set_video_reminder.dart';
 import 'package:exom_app/features/trainings/presentation/widgets/last_set_video_sheet.dart';
 import 'package:exom_app/features/trainings/presentation/widgets/pending_last_set_restoration.dart';
+import 'package:exom_app/features/trainings/presentation/widgets/picked_video_cleanup.dart';
 import 'package:exom_app/features/trainings/presentation/widgets/prescription_hero.dart';
 import 'package:exom_app/features/trainings/presentation/widgets/rest_countdown.dart';
 import 'package:exom_app/features/trainings/presentation/widgets/set_performance_sheet.dart';
@@ -179,6 +181,31 @@ class _ActiveExerciseViewState extends State<_ActiveExerciseView> {
   /// abandoned: repeated taps are ignored (motion card 8a).
   bool _logging = false;
 
+  /// The last set's video recorded or chosen BEFORE the set is logged (sketch
+  /// `ultima-serie-video`, frame C). Nothing is queued until the set is saved
+  /// (option A): then it is queued exactly as the 2.0.3 video sheet did. Its
+  /// path is also kept in a video-only [_ownEntry] for a recreated activity.
+  File? _readyVideo;
+
+  /// Where [_readyVideo] came from; «Repetir» opens it again.
+  ImageSource _readyVideoSource = ImageSource.camera;
+
+  /// The picker is open for [_readyVideo] («Grabar serie», «Subir de
+  /// galería», «Repetir»): the footer and the card actions are disabled.
+  bool _pickingReadyVideo = false;
+
+  /// [_readyVideo] while the queue may be copying it (frame D): [dispose]
+  /// leaves it alone, so leaving the page mid-enqueue never deletes the
+  /// source of the copy (a clip left in the picker's cache is better than a
+  /// lost video).
+  File? _queueingVideo;
+
+  /// What was typed for the last set when queuing its ready video failed:
+  /// the next set sheet for set [_unqueuedSetNumber] opens with it. It is
+  /// never logged by itself.
+  SetPerformanceResult? _unqueuedPerformance;
+  int? _unqueuedSetNumber;
+
   @override
   void initState() {
     super.initState();
@@ -201,6 +228,21 @@ class _ActiveExerciseViewState extends State<_ActiveExerciseView> {
       _ownEntry = null;
     } else {
       _forgetPendingLastSet();
+      // A video chosen on this page and never queued: leaving without
+      // logging the set drops it, and the picker's own copy with it (never a
+      // gallery original, see [discardPickedVideoCopy]). A recovered one is
+      // still referenced by the kept entry, so it stays. Only while the app
+      // is in the foreground (the user leaving the page): with the camera or
+      // the gallery in front the clip is left alone, whatever happens to
+      // the page. Nor while the queue may be copying it ([_queueingVideo]).
+      final video = _readyVideo;
+      _readyVideo = null;
+      final lifecycle = WidgetsBinding.instance.lifecycleState;
+      if (video != null &&
+          !identical(video, _queueingVideo) &&
+          (lifecycle == null || lifecycle == AppLifecycleState.resumed)) {
+        unawaited(discardPickedVideoCopy(video.path));
+      }
     }
     super.dispose();
   }
@@ -320,13 +362,26 @@ class _ActiveExerciseViewState extends State<_ActiveExerciseView> {
     }
     _ownEntry = entry;
     _recovered = true;
-    _pendingLastSetPerformance = entry.performance;
-    _pendingLastSetNumber = entry.setNumber;
+    if (entry.hasPerformance) {
+      _pendingLastSetPerformance = entry.performance;
+      _pendingLastSetNumber = entry.setNumber;
+    }
     // A feedback already attached in Hive is reused: never a second one.
     if (state.lastSetFeedbackClientUploadId != null) return false;
     final path = entry.videoPath;
-    // The video sheet opens with it in «Vídeo preparado» ([_keptVideo]).
-    if (path != null && File(path).existsSync()) return false;
+    if (path != null && File(path).existsSync()) {
+      // A typed set: the video sheet opens with it in «Vídeo preparado»
+      // ([_keptVideo]). Only the video (recorded before the set): the card
+      // «Vídeo listo» shows it again.
+      if (!entry.hasPerformance) _readyVideo = File(path);
+      return false;
+    }
+    if (!entry.hasPerformance) {
+      // Nothing typed and no video to show: nothing left to keep. A lost
+      // video is said once; the page is back in «Graba esta serie».
+      _forgetPendingLastSet();
+      return entry.videoLost || path != null;
+    }
     if (!entry.videoLost && path == null) return false;
     // Said once; the set stays pending and the video is asked again.
     final acknowledged = entry.copyWith(videoLost: false, clearVideoPath: true);
@@ -347,6 +402,7 @@ class _ActiveExerciseViewState extends State<_ActiveExerciseView> {
     if (store == null || ownerId == null || !_sameSessionNow) return;
     final existing = store.entryFor(ownerId, storage.environment);
     if (existing != null &&
+        existing.hasPerformance &&
         existing.setNumber == state.currentSet &&
         _isOwnEntry(existing, state.sessionId)) {
       _ownEntry = existing;
@@ -428,6 +484,209 @@ class _ActiveExerciseViewState extends State<_ActiveExerciseView> {
     if (cancelled && offeredKeptVideo) _recovered = false;
   }
 
+  /// The last set still needs its video and nothing is attached yet
+  /// ([shouldPrepareLastSetVideo] for the set being executed).
+  bool _needsLastSetVideo(ActiveExerciseState state) =>
+      shouldPrepareLastSetVideo(
+        requiresLastSetVideo: widget.args.requiresLastSetVideo,
+        isExecuting: state.isExecuting,
+        currentSet: state.currentSet,
+        totalSets: state.totalSets,
+        completedSets: state.completedSets,
+        feedbackId:
+            _preparedLastSetFeedbackId ?? state.lastSetFeedbackClientUploadId,
+      );
+
+  /// The last set was already typed through «Registrar sin vídeo» (the 2.0.3
+  /// flow) and waits for its video in the video sheet.
+  bool _typedLastSetPending(ActiveExerciseState state) =>
+      _pendingLastSetPerformance != null &&
+      _pendingLastSetNumber == state.currentSet;
+
+  /// The typed last set that waits for its video, as the set chip shows it.
+  SetPerformance? _typedPendingPerformance(int setNumber) {
+    final typed = _pendingLastSetPerformance;
+    if (typed == null) return null;
+    return SetPerformance(
+      setNumber: setNumber,
+      reps: typed.reps,
+      seconds: typed.seconds,
+      weightKg: typed.weight,
+      rir: typed.rir,
+    );
+  }
+
+  /// What was typed for set [setNumber] and not logged because its ready
+  /// video could not be queued ([_unqueuedPerformance]), as the sheet's
+  /// prefill.
+  SetPerformance? _unqueuedTypedPerformance(int setNumber) {
+    final typed = _unqueuedPerformance;
+    if (typed == null || _unqueuedSetNumber != setNumber) return null;
+    return SetPerformance(
+      setNumber: setNumber,
+      reps: typed.reps,
+      seconds: typed.seconds,
+      weightKg: typed.weight,
+      rir: typed.rir,
+    );
+  }
+
+  /// Frame B of the sketch: the last set needs its video, none is ready and
+  /// nothing was typed yet; the footer offers recording first.
+  bool _offersRecordFirst(ActiveExerciseState state) =>
+      _needsLastSetVideo(state) &&
+      _readyVideo == null &&
+      !_typedLastSetPending(state);
+
+  /// A video-only entry for the last set in the saved instance state, so the
+  /// picker's result survives a recreated activity (P-E3b-1).
+  void _rememberVideoOnlyEntry(ActiveExerciseState state) {
+    final store = _restoration;
+    final storage = sl<LocalStorage>();
+    final ownerId = storage.ownerId;
+    if (store == null || ownerId == null || !_sameSessionNow) return;
+    final existing = store.entryFor(ownerId, storage.environment);
+    if (existing != null &&
+        !existing.hasPerformance &&
+        existing.setNumber == state.currentSet &&
+        _isOwnEntry(existing, state.sessionId)) {
+      _ownEntry = existing;
+      return;
+    }
+    final entry = PendingLastSetEntry.videoOnly(
+      ownerId: ownerId,
+      environment: storage.environment,
+      trainingId: widget.trainingId,
+      trainingExerciseId: widget.args.trainingExercise.id,
+      assignmentDate: widget.args.assignmentDate,
+      sessionId: state.sessionId,
+      setNumber: state.currentSet,
+    );
+    store.write(entry);
+    _ownEntry = entry;
+  }
+
+  /// «Grabar serie», «Subir de galería» and «Repetir» (frames B and C): opens
+  /// the picker from [source] and keeps the video for the set. Nothing is
+  /// queued. A cancelled retake keeps the previous video; a new one replaces
+  /// it and the previous copy is deleted.
+  Future<void> _chooseReadyVideo(ImageSource source) async {
+    if (_pickingReadyVideo || _logging || !mounted) return;
+    final state = context.read<ActiveExerciseBloc>().state;
+    if (!_needsLastSetVideo(state) || _typedLastSetPending(state)) return;
+    final previous = _readyVideo;
+    setState(() => _pickingReadyVideo = true);
+    try {
+      _rememberVideoOnlyEntry(state);
+      // While the picker is open the entry has no video, so a recreated
+      // activity recovers the new clip instead of offering the old one.
+      if (previous != null) {
+        _updateOwnEntry((entry) => entry.copyWith(clearVideoPath: true));
+      }
+      final picked = await _pickLastSetVideo(source);
+      if (!mounted) return;
+      if (picked == null) {
+        if (previous != null) {
+          _updateOwnEntry((entry) => entry.copyWith(videoPath: previous.path));
+        } else if (_storedOwnEntry?.hasPerformance == false) {
+          _forgetPendingLastSet();
+        }
+        return;
+      }
+      setState(() {
+        _readyVideo = picked;
+        _readyVideoSource = source;
+      });
+      if (previous != null && previous.path != picked.path) {
+        unawaited(discardPickedVideoCopy(previous.path));
+      }
+    } finally {
+      if (mounted) setState(() => _pickingReadyVideo = false);
+    }
+  }
+
+  /// «Quitar» (frame C): back to frame B. The video was never queued: only
+  /// the picker's own copy is deleted, and nothing is logged.
+  void _removeReadyVideo() {
+    final video = _readyVideo;
+    if (video == null || _pickingReadyVideo || _logging) return;
+    setState(() => _readyVideo = null);
+    if (_storedOwnEntry?.hasPerformance == false) _forgetPendingLastSet();
+    unawaited(discardPickedVideoCopy(video.path));
+  }
+
+  /// Queues [file] as the last set's video with the same fields and the same
+  /// session check as the 2.0.3 video sheet. Null when nothing was queued:
+  /// another account is signed in now, before or during the enqueue
+  /// (silently, as before), or the queue failed (a snack bar says so; the
+  /// caller keeps the set pending).
+  Future<String?> _enqueueLastSetVideoFile(File file, String? notes) async {
+    if (!mounted ||
+        !context.mounted ||
+        _ownerSession == null ||
+        sl<LocalStorage>().sessionStamp != _ownerSession) {
+      return null;
+    }
+    try {
+      return await sl<FeedbackUploadQueueService>().enqueue(
+        expectedSession: _ownerSession,
+        file: file,
+        contentType: _videoContentType(file),
+        mediaType: 'VIDEO',
+        notes: notes,
+        exerciseId: widget.args.trainingExercise.exercise.id,
+        feedbackKind: 'LAST_SET',
+        trainingId: widget.trainingId,
+        trainingExerciseId: widget.args.trainingExercise.id,
+        assignmentDate: widget.args.assignmentDate,
+        sessionId: context.read<ActiveExerciseBloc>().state.sessionId,
+        exerciseName: widget.args.trainingExercise.exercise.name,
+      );
+    } on LocalSessionChanged {
+      // The session changed while the queue was working: the same silence
+      // as the check above (nothing queued, the set is not logged).
+      return null;
+    } on Object {
+      // Before, the error escaped `_logSet` with no notice. The set is not
+      // logged and the video is kept for the next try. Said only to the
+      // account that tried (a session change is silent, as above).
+      if (mounted && _sameSessionNow) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(AppLocalizations.of(context).lastSetVideoSaveError),
+          ),
+        );
+      }
+      return null;
+    }
+  }
+
+  /// Frame D: the set sheet was saved with [video] ready. Queues it and
+  /// attaches it to the draft, as the 2.0.3 «Usar vídeo» did; null keeps the
+  /// set pending and the video ready.
+  Future<String?> _queueReadyVideo(File video) async {
+    if (_lastSetVideoPromptOpen || !mounted) return null;
+    final bloc = context.read<ActiveExerciseBloc>();
+    _lastSetVideoPromptOpen = true;
+    // From here the queue may be copying [video]: a dispose during the await
+    // must not delete it. The card keeps showing it meanwhile; if the page
+    // is gone when the enqueue ends, nothing is deleted either way.
+    _queueingVideo = video;
+    try {
+      final feedbackId = await _enqueueLastSetVideoFile(video, null);
+      if (!mounted || feedbackId == null) return null;
+      _preparedLastSetFeedbackId = feedbackId;
+      bloc.add(AttachLastSetFeedback(feedbackId));
+      // The queue holds its own copy now; the picked file is left as the
+      // 2.0.3 flow leaves it.
+      setState(() => _readyVideo = null);
+      return feedbackId;
+    } finally {
+      _lastSetVideoPromptOpen = false;
+      _queueingVideo = null;
+    }
+  }
+
   Future<bool> _confirmExit() async {
     final state = context.read<ActiveExerciseBloc>().state;
     if (state.isDone) return true;
@@ -492,6 +751,8 @@ class _ActiveExerciseViewState extends State<_ActiveExerciseView> {
     final savedPerformance = _pendingLastSetNumber == state.currentSet
         ? _pendingLastSetPerformance
         : null;
+    // Frame C/D: the video recorded before the set goes with it.
+    final readyVideo = _needsLastSetVideo(state) ? _readyVideo : null;
     final performance =
         savedPerformance ??
         await showSetPerformanceSheet(
@@ -523,13 +784,28 @@ class _ActiveExerciseViewState extends State<_ActiveExerciseView> {
           repsRequired: widget.args.trainingExercise.requestSetTracking,
           unitSystem: weightText.unitSystem,
           decimalSeparator: weightText.decimalSeparator,
+          saveNote: readyVideo == null ? null : l10n.lastSetVideoSendsOnSave,
+          typedPerformance: _unqueuedTypedPerformance(state.currentSet),
         );
-    // Null: dismissed, cancelled or a duplicate trigger. Nothing happened.
+    // Null: dismissed, cancelled or a duplicate trigger. Nothing happened
+    // (a ready video stays ready, nothing is queued).
     if (!mounted || performance == null) return;
 
     String? feedbackId =
         _preparedLastSetFeedbackId ?? state.lastSetFeedbackClientUploadId;
-    if (state.currentSet == state.totalSets &&
+    if (readyVideo != null && feedbackId == null) {
+      feedbackId = await _queueReadyVideo(readyVideo);
+      if (!mounted) return;
+      if (feedbackId == null) {
+        // Not queued: the set is not logged and the video stays ready. What
+        // was typed comes back in the next set sheet (same account only).
+        if (_sameSessionNow && !performance.skipped) {
+          _unqueuedPerformance = performance;
+          _unqueuedSetNumber = state.currentSet;
+        }
+        return;
+      }
+    } else if (state.currentSet == state.totalSets &&
         widget.args.requiresLastSetVideo &&
         feedbackId == null) {
       _rememberPendingLastSet(performance, state);
@@ -547,6 +823,8 @@ class _ActiveExerciseViewState extends State<_ActiveExerciseView> {
 
     _pendingLastSetPerformance = null;
     _pendingLastSetNumber = null;
+    _unqueuedPerformance = null;
+    _unqueuedSetNumber = null;
     _forgetPendingLastSet();
     context.read<ActiveExerciseBloc>().add(
       performance.skipped
@@ -722,22 +1000,8 @@ class _ActiveExerciseViewState extends State<_ActiveExerciseView> {
         sl<LocalStorage>().sessionStamp != _ownerSession) {
       return null;
     }
-    final picked = choice.file;
     final notes = choice.notes.trim();
-    return sl<FeedbackUploadQueueService>().enqueue(
-      expectedSession: _ownerSession,
-      file: picked,
-      contentType: _videoContentType(picked),
-      mediaType: 'VIDEO',
-      notes: notes.isEmpty ? null : notes,
-      exerciseId: widget.args.trainingExercise.exercise.id,
-      feedbackKind: 'LAST_SET',
-      trainingId: widget.trainingId,
-      trainingExerciseId: widget.args.trainingExercise.id,
-      assignmentDate: widget.args.assignmentDate,
-      sessionId: context.read<ActiveExerciseBloc>().state.sessionId,
-      exerciseName: exercise.name,
-    );
+    return _enqueueLastSetVideoFile(choice.file, notes.isEmpty ? null : notes);
   }
 
   String _videoContentType(File file) {
@@ -1007,6 +1271,19 @@ class _ActiveExerciseViewState extends State<_ActiveExerciseView> {
                       switchInCurve: Curves.easeOutCubic,
                       switchOutCurve: Curves.easeInCubic,
                       child: switch (state.status) {
+                        ActiveExerciseStatus.executing
+                            when _offersRecordFirst(state) =>
+                          _RecordFirstFooter(
+                            key: const ValueKey('footer-last-set-video'),
+                            picking: _pickingReadyVideo,
+                            enabled: !_pickingReadyVideo && !_logging,
+                            onRecord: () =>
+                                _chooseReadyVideo(ImageSource.camera),
+                            onGallery: () =>
+                                _chooseReadyVideo(ImageSource.gallery),
+                            onWithoutVideo: () =>
+                                _onCompleteSetPressed(state, l10n, weightText),
+                          ),
                         ActiveExerciseStatus.executing => SizedBox(
                           key: const ValueKey('footer-executing'),
                           width: double.infinity,
@@ -1014,8 +1291,13 @@ class _ActiveExerciseViewState extends State<_ActiveExerciseView> {
                             label: l10n.activeExerciseLogSetButton,
                             trailingIcon: ExomIcons.forward,
                             busy: _logging,
-                            onPressed: () =>
-                                _onCompleteSetPressed(state, l10n, weightText),
+                            onPressed: _pickingReadyVideo
+                                ? null
+                                : () => _onCompleteSetPressed(
+                                    state,
+                                    l10n,
+                                    weightText,
+                                  ),
                           ),
                         ),
                         ActiveExerciseStatus.resting => _RestingFooter(
@@ -1106,6 +1388,9 @@ class _ActiveExerciseViewState extends State<_ActiveExerciseView> {
       targetLabel: targetLabel,
       weightText: weightText,
       unregisteredSets: state.unregisteredSets,
+      pendingVideoPerformance: state.isExecuting && _typedLastSetPending(state)
+          ? _typedPendingPerformance(state.currentSet)
+          : null,
     );
     // The bloc emits before the Hive write; a failed write emits an error
     // message, so «saved on this phone» is shown only without one. Never
@@ -1282,17 +1567,42 @@ class _ActiveExerciseViewState extends State<_ActiveExerciseView> {
         ))
           // Directly under the columns, sharing their bottom rule (an empty
           // 24 strip between two rules read as an empty section).
-          LastSetVideoReminder(
-            joinsPrevious: true,
-            enabled: _reminderOn,
-            title: l10n.upcomingLastSetTitle,
-            // On the last set itself «the next one is the last» would be
-            // wrong (r3, D1).
-            message: state.currentSet == state.totalSets
-                ? l10n.currentLastSetMessage
-                : l10n.upcomingLastSetMessage,
-            onChanged: _setReminder,
-          ),
+          if (state.currentSet == state.totalSets && _readyVideo != null)
+            // Frame C: the video recorded before the set, whatever the
+            // reminder says (the actions are not a reminder).
+            LastSetReadyVideoCard(
+              joinsPrevious: true,
+              file: _readyVideo!,
+              onRetake: _pickingReadyVideo || _logging
+                  ? null
+                  : () => _chooseReadyVideo(_readyVideoSource),
+              onRemove: _pickingReadyVideo || _logging
+                  ? null
+                  : _removeReadyVideo,
+            )
+          else
+            LastSetVideoReminder(
+              joinsPrevious: true,
+              enabled: _reminderOn,
+              // On the last set itself «the next one is the last» would be
+              // wrong (r3, D1); frame B says to record it now, without the
+              // switch (the minimal line keeps it when the reminder is off).
+              // A set already typed through «Registrar sin vídeo» (or
+              // recovered typed) only lacks its video: weight and reps are
+              // not «later» any more.
+              title: state.currentSet != state.totalSets
+                  ? l10n.upcomingLastSetTitle
+                  : _typedLastSetPending(state)
+                  ? l10n.typedLastSetVideoTitle
+                  : l10n.currentLastSetTitle,
+              message: state.currentSet != state.totalSets
+                  ? l10n.upcomingLastSetMessage
+                  : _typedLastSetPending(state)
+                  ? l10n.typedLastSetVideoMessage
+                  : l10n.currentLastSetMessage,
+              showSwitch: state.currentSet != state.totalSets,
+              onChanged: _setReminder,
+            ),
         if (state.isExecuting && state.timedTotalSeconds != null) ...[
           // A section of its own: mt24 as every section of the page (it sat
           // flush under the columns or the last-set band).
@@ -1345,6 +1655,58 @@ class _ActiveExerciseViewState extends State<_ActiveExerciseView> {
             ),
           ),
         ],
+      ],
+    );
+  }
+}
+
+/// Footer of the last set without a video yet (sketch `ultima-serie-video`,
+/// frame B): «Grabar serie» (camera, the only lime fill), «Subir de galería»
+/// (outlined) and the text link «Registrar sin vídeo» (48 dp target), which
+/// keeps the 2.0.3 flow: the set sheet, then the video sheet.
+class _RecordFirstFooter extends StatelessWidget {
+  const _RecordFirstFooter({
+    super.key,
+    required this.picking,
+    required this.enabled,
+    required this.onRecord,
+    required this.onGallery,
+    required this.onWithoutVideo,
+  });
+
+  final bool picking;
+  final bool enabled;
+  final VoidCallback onRecord;
+  final VoidCallback onGallery;
+  final VoidCallback onWithoutVideo;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ExomPrimaryButton(
+          key: const Key('last-set-record'),
+          label: l10n.lastSetRecordSet,
+          trailingIcon: ExomIcons.camera,
+          busy: picking,
+          onPressed: enabled ? onRecord : null,
+        ),
+        const SizedBox(height: 4),
+        ExomSecondaryButton(
+          key: const Key('last-set-upload-gallery'),
+          label: l10n.lastSetUploadFromGallery,
+          onPressed: enabled ? onGallery : null,
+        ),
+        Center(
+          child: ExomTextLink(
+            key: const Key('last-set-register-without-video'),
+            label: l10n.lastSetRegisterWithoutVideo,
+            onTap: enabled ? onWithoutVideo : null,
+          ),
+        ),
       ],
     );
   }
@@ -1905,7 +2267,9 @@ class _RestingFooterState extends State<_RestingFooter> {
 /// this execution, or the exercise's initial weight) → previous session's
 /// same set → its last weighted set; reps/seconds = today's set →
 /// [lastSetThisExecution] → [previousPerformance] → [targetCount]; RIR =
-/// today's set, or [targetRir] for a new set.
+/// today's set, or [targetRir] for a new set. [typedPerformance] (values
+/// typed for this set and not logged, when its video could not be queued)
+/// wins over all of them, without the «today» line of [currentPerformance].
 @visibleForTesting
 Future<SetPerformanceResult?> showSetPerformanceSheet(
   BuildContext context,
@@ -1924,20 +2288,23 @@ Future<SetPerformanceResult?> showSetPerformanceSheet(
   UnitSystem unitSystem = UnitSystem.metric,
   String? decimalSeparator,
   String? exerciseName,
+  String? saveNote,
+  SetPerformance? typedPerformance,
 }) {
   final timed = timeUnit != null;
   final separator =
       decimalSeparator ??
       decimalSeparatorFor(Localizations.localeOf(context).languageCode);
+  final prefillToday = typedPerformance ?? currentPerformance;
   final initialCount = prefillCount(
-    today: currentPerformance,
+    today: prefillToday,
     lastThisExecution: lastSetThisExecution,
     previousSameSet: previousPerformance,
     target: targetCount,
     timed: timed,
   );
   final initialWeightKg = prefillWeightKg(
-    today: currentPerformance,
+    today: prefillToday,
     sessionWeightKg: previousWeight,
     previous: previousSession ??
         (previousPerformance == null ? null : [previousPerformance]),
@@ -1957,9 +2324,10 @@ Future<SetPerformanceResult?> showSetPerformanceSheet(
       decimalSeparator: separator,
       initialCount: initialCount,
       initialWeightKg: initialWeightKg,
-      initialRir: prefillRir(today: currentPerformance, targetRir: targetRir),
+      initialRir: prefillRir(today: prefillToday, targetRir: targetRir),
       previous: previousPerformance,
       today: currentPerformance,
+      saveNote: saveNote,
     ),
   );
 }

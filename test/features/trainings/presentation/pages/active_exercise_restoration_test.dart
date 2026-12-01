@@ -13,6 +13,7 @@ import 'package:exom_app/features/trainings/data/models/active_workout_hive_mode
 import 'package:exom_app/features/trainings/presentation/bloc/training_bloc.dart';
 import 'package:exom_app/features/trainings/presentation/pages/active_exercise_page.dart';
 import 'package:exom_app/features/trainings/presentation/widgets/pending_last_set_restoration.dart';
+import 'package:exom_app/features/trainings/presentation/widgets/picked_video_cleanup.dart';
 import 'package:exom_app/injection_container.dart';
 import 'package:exom_app/l10n/app_localizations.dart';
 import 'package:flutter/material.dart';
@@ -36,6 +37,13 @@ const _cancel = Key('last-set-video-cancel');
 const _use = Key('last-set-video-use');
 const _setSave = Key('set-sheet-save');
 const _footer = ValueKey('footer-executing');
+
+/// Since the video is recorded before the last set (sketch
+/// `ultima-serie-video`), a last set with nothing typed shows «Grabar serie»;
+/// the typed-set flow these tests restore starts at «Registrar sin vídeo».
+/// Once a typed set waits for its video, «Registrar serie» ([_footer]) is
+/// back and goes straight to the video sheet, as before.
+const _withoutVideo = Key('last-set-register-without-video');
 
 /// Set 3 of 3 executing, sets 1 and 2 saved (8 × 62,5 kg, RIR 2).
 ActiveWorkoutHiveModel _seedLastSet() => ActiveWorkoutHiveModel(
@@ -102,10 +110,10 @@ Future<_Restorable> _pump(WidgetTester tester) async {
   return _Restorable(h, queue, lost);
 }
 
-/// «Registrar serie» → 9 reps × 82,5 kg (RIR as prefilled, 2) → «Guardar
-/// serie»: the video sheet opens and the set is not dispatched yet.
+/// «Registrar sin vídeo» → 9 reps × 82,5 kg (RIR as prefilled, 2) →
+/// «Guardar serie»: the video sheet opens and the set is not dispatched yet.
 Future<void> _saveLastSetTyped(WidgetTester tester) async {
-  await tester.tap(find.byKey(_footer));
+  await tester.tap(find.byKey(_withoutVideo));
   await _frames(tester, 3);
   await tester.enterText(find.byKey(const Key('set-sheet-count-field')), '9');
   await tester.enterText(
@@ -416,8 +424,11 @@ void main() {
       r.h.sessionStamp = 'other:0:test';
       await _recreate(tester);
       expect(find.text(_l10n(tester).lastSetVideoRecoveryError), findsNothing);
-      // The other account gets the plain set sheet with nothing pending.
-      await tester.tap(find.byKey(_footer));
+      // The other account gets the plain set sheet with nothing pending
+      // (its last set starts in «Grabar serie»: nothing of A's is offered).
+      expect(find.byKey(_footer), findsNothing);
+      expect(find.byKey(const Key('last-set-ready-video')), findsNothing);
+      await tester.tap(find.byKey(_withoutVideo));
       await _frames(tester, 6);
       expect(find.byKey(_setSave), findsOneWidget);
       expect(find.byKey(_videoSheet), findsNothing);
@@ -460,7 +471,10 @@ void main() {
       );
       await tester.pump();
       await _recreate(tester);
-      await tester.tap(find.byKey(_footer));
+      // Not applied: nothing typed is pending, so the last set starts in
+      // «Grabar serie» and «Registrar sin vídeo» opens the set sheet.
+      expect(find.byKey(_footer), findsNothing);
+      await tester.tap(find.byKey(_withoutVideo));
       await _frames(tester, 6);
       expect(find.byKey(_setSave), findsOneWidget);
       await tester.tap(find.byKey(const Key('set-sheet-cancel')));
@@ -582,8 +596,8 @@ void main() {
       await _recoverWithVideo(tester, r, videoA, recreateAs: 'other:0:test');
 
       // B types its own last set and opens the camera; Android destroys the
-      // activity again.
-      await tester.tap(find.byKey(_footer));
+      // activity again. Nothing is pending for B: «Registrar sin vídeo».
+      await tester.tap(find.byKey(_withoutVideo));
       await _frames(tester, 3);
       expect(find.byKey(_setSave), findsOneWidget);
       await tester.enterText(
@@ -703,7 +717,9 @@ void main() {
       // The clip itself is never deleted here.
       expect(video.existsSync(), isTrue);
       await _reopen(tester);
-      await tester.tap(find.byKey(_footer));
+      // Dropped: the last set starts again in «Grabar serie».
+      expect(find.byKey(_footer), findsNothing);
+      await tester.tap(find.byKey(_withoutVideo));
       await _frames(tester, 6);
       expect(find.byKey(_setSave), findsOneWidget);
       expect(r.queue.calls, isEmpty);
@@ -1083,6 +1099,181 @@ void main() {
       expect(entry.belongsTo('other', 'test'), isFalse);
       expect(entry.belongsTo('owner', 'prod'), isFalse);
       expect(entry.belongsTo(null, 'test'), isFalse);
+    });
+
+    test('a video-only entry round-trips with `video_only`; an entry '
+        'without the key has its values; a malformed key is rejected', () {
+      const videoOnly = PendingLastSetEntry.videoOnly(
+        ownerId: 'owner',
+        environment: 'test',
+        trainingId: 't',
+        trainingExerciseId: 'te',
+        assignmentDate: '2026-11-18',
+        sessionId: null,
+        setNumber: 3,
+        videoPath: '/v.mp4',
+      );
+      expect(videoOnly.hasPerformance, isFalse);
+      expect(videoOnly.toJson()['video_only'], isTrue);
+      final back = PendingLastSetEntry.fromJson(videoOnly.toJson());
+      expect(back, videoOnly);
+      expect(back!.hasPerformance, isFalse);
+      expect(back.reps, isNull);
+      expect(back.copyWith(picking: true).hasPerformance, isFalse);
+      expect(entry.toJson().containsKey('video_only'), isFalse);
+      expect(PendingLastSetEntry.fromJson(entry.toJson())!.hasPerformance,
+          isTrue);
+      expect(
+        PendingLastSetEntry.fromJson({...videoOnly.toJson(), 'video_only': 1}),
+        isNull,
+      );
+    });
+  });
+
+  // Sketch `ultima-serie-video`: the video recorded BEFORE the last set is
+  // logged lives in a video-only entry (no values typed yet) so that it
+  // survives a recreated activity, as the typed set does.
+  group('video recorded before the last set (video-only entry)', () {
+    const card = Key('last-set-ready-video');
+    const recordSet = Key('last-set-record');
+
+    // Android destroys the activity without disposing the page; the
+    // harness's restartAndRestore disposes it, which would count as leaving
+    // the page and delete the picker's copy. No directory is the picker's
+    // here, so nothing is deleted except where a test says otherwise (the
+    // deletion itself: active_exercise_last_set_video_first_test.dart).
+    setUp(() => debugPickedVideoCopyRootsOverride = () async => const []);
+    tearDown(() => debugPickedVideoCopyRootsOverride = null);
+
+    testWidgets('the camera is open when Android destroys the activity: the '
+        'recovered clip comes back as «Vídeo listo», nothing queued; logging '
+        'the set queues it once with the same fields', (tester) async {
+      final r = await _pump(tester);
+      final video = _tempVideo('VID_PRE_1.mp4');
+      final sources = _cameraStaysOpen(tester);
+      await tester.tap(find.byKey(recordSet));
+      await _frames(tester);
+      expect(sources, [0]);
+      final open = _store(tester).entryFor('owner', 'test')!;
+      expect(open.hasPerformance, isFalse);
+      expect(open.picking, isTrue);
+
+      r.lost.answer = () async =>
+          LostDataResponse(file: XFile(video.path), type: RetrieveType.video);
+      await _recreate(tester);
+      expect(r.lost.calls, 1);
+      expect(find.byKey(card), findsOneWidget);
+      expect(r.queue.calls, isEmpty);
+      expect(r.h.draft!.completedSets, 2);
+
+      await tester.tap(find.byKey(_footer));
+      await _frames(tester, 3);
+      expect(find.byKey(const Key('set-sheet-save-note')), findsOneWidget);
+      await tester.enterText(
+        find.byKey(const Key('set-sheet-count-field')),
+        '9',
+      );
+      await tester.pump();
+      await tester.tap(find.byKey(_setSave));
+      await _frames(tester, 6);
+      expect(find.byKey(_videoSheet), findsNothing);
+      final call = r.queue.calls.single;
+      expect(call.path, video.path);
+      expect(call.expectedSession, 'owner:1:test');
+      expect(call.feedbackKind, 'LAST_SET');
+      expect(call.trainingExerciseId, 'te-1');
+      expect(call.assignmentDate, '2026-11-18');
+      expect(r.h.draft!.completedSets, 3);
+      expect(_lastSaved(r.h)['reps'], 9);
+      expect(r.h.draft!.lastSetFeedbackClientUploadId, 'fb-1');
+      expect(_store(tester).entries, isEmpty);
+      // The queue has its own copy; the recovered clip is not deleted here.
+      expect(video.existsSync(), isTrue);
+    });
+
+    testWidgets('a video already chosen survives a recreation; leaving keeps '
+        'it (recovered) and reopening shows it again', (tester) async {
+      final r = await _pump(tester);
+      final video = _tempVideo('VID_PRE_2.mp4');
+      mockVideoPicker(tester, (_) async => video.path);
+      await tester.tap(find.byKey(recordSet));
+      await _frames(tester);
+      expect(find.byKey(card), findsOneWidget);
+      final kept = _store(tester).entryFor('owner', 'test')!;
+      expect(kept.hasPerformance, isFalse);
+      expect(kept.videoPath, video.path);
+
+      await _recreate(tester);
+      expect(r.lost.calls, 0);
+      expect(find.byKey(card), findsOneWidget);
+      expect(find.byKey(recordSet), findsNothing);
+
+      await _leave(tester);
+      expect(
+        _storeAt(tester, find.text('home')).entryFor('owner', 'test')?.videoPath,
+        video.path,
+      );
+      expect(video.existsSync(), isTrue);
+      await _reopen(tester);
+      expect(find.byKey(card), findsOneWidget);
+      expect(r.queue.calls, isEmpty);
+    });
+
+    testWidgets('a lost clip is said once and the page is back in «Grabar '
+        'serie», with nothing kept', (tester) async {
+      final r = await _pump(tester);
+      _cameraStaysOpen(tester);
+      await tester.tap(find.byKey(recordSet));
+      await _frames(tester);
+      r.lost.answer = () async => LostDataResponse(
+        exception: PlatformException(code: 'no_available_camera'),
+        type: RetrieveType.video,
+      );
+      await _recreate(tester);
+      await _frames(tester, 6);
+      expect(find.text(_l10n(tester).lastSetVideoRecoveryError), findsOneWidget);
+      expect(find.byKey(card), findsNothing);
+      expect(find.byKey(recordSet), findsOneWidget);
+      expect(_store(tester).entryFor('owner', 'test'), isNull);
+      expect(r.queue.calls, isEmpty);
+      expect(r.h.draft!.completedSets, 2);
+    });
+
+    testWidgets("another account does not get the owner's video; the owner "
+        'does', (tester) async {
+      final r = await _pump(tester);
+      final video = _tempVideo('VID_PRE_3.mp4');
+      mockVideoPicker(tester, (_) async => video.path);
+      await tester.tap(find.byKey(recordSet));
+      await _frames(tester);
+      r.h.sessionStamp = 'other:0:test';
+      await _recreate(tester);
+      expect(find.byKey(card), findsNothing);
+      expect(find.byKey(recordSet), findsOneWidget);
+      expect(_store(tester).entryFor('owner', 'test')?.videoPath, video.path);
+
+      r.h.sessionStamp = 'owner:0:test';
+      await _recreate(tester);
+      expect(find.byKey(card), findsOneWidget);
+      expect(r.queue.calls, isEmpty);
+    });
+
+    testWidgets('«Quitar» forgets the entry and deletes the picker copy', (
+      tester,
+    ) async {
+      final r = await _pump(tester);
+      final video = _tempVideo('VID_PRE_4.mp4');
+      debugPickedVideoCopyRootsOverride = () async => [video.parent];
+      mockVideoPicker(tester, (_) async => video.path);
+      await tester.tap(find.byKey(recordSet));
+      await _frames(tester);
+      await tester.tap(find.byKey(const Key('last-set-ready-video-remove')));
+      await _frames(tester);
+      expect(_store(tester).entryFor('owner', 'test'), isNull);
+      expect(video.existsSync(), isFalse);
+      expect(r.queue.calls, isEmpty);
+      await _recreate(tester);
+      expect(find.byKey(card), findsNothing);
     });
   });
 }

@@ -87,6 +87,7 @@ class SetPerformanceSheet extends StatefulWidget {
     this.previous,
     this.today,
     this.kicker,
+    this.saveNote,
   });
 
   /// «Serie 2».
@@ -96,6 +97,11 @@ class SetPerformanceSheet extends StatefulWidget {
   /// `.x-k`); null, the default, shows nothing (the circuit, whose title
   /// already names the exercise).
   final String? kicker;
+
+  /// One line under «Guardar serie» (sketch `ultima-serie-video`, frame D:
+  /// «El vídeo se enviará al guardar la serie.»); null, the default, shows
+  /// nothing.
+  final String? saveNote;
 
   /// Prescription text («8 reps · RIR 2»); empty hides it.
   final String objective;
@@ -821,6 +827,34 @@ class _SetPerformanceSheetState extends State<SetPerformanceSheet> {
                     busy: _saving,
                     onPressed: _save,
                   ),
+                  if (widget.saveNote case final note?)
+                    Padding(
+                      key: const Key('set-sheet-save-note'),
+                      padding: const EdgeInsets.only(top: 6),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(
+                            ExomIcons.upload,
+                            size: 16,
+                            color: palette.textSecondary,
+                          ),
+                          const SizedBox(width: 6),
+                          Flexible(
+                            child: Text(
+                              note,
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontFamily: AppTheme.bodyFontFamily,
+                                fontSize: 14,
+                                height: 1.35,
+                                color: palette.textSecondary,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                   const SizedBox(height: 4),
                   // «Cancelar» and «Completar sin registrar» share a line and
                   // stack when they do not fit (sketch `.t-links`).

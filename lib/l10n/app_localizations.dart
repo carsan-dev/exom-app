@@ -5711,14 +5711,86 @@ abstract class AppLocalizations {
   /// No description provided for @upcomingLastSetMessage.
   ///
   /// In es, this message translates to:
-  /// **'La siguiente es la última serie. Necesitarás adjuntar su vídeo para completar el ejercicio.'**
+  /// **'La siguiente es la última serie. Tendrás que grabarla.'**
   String get upcomingLastSetMessage;
 
   /// No description provided for @currentLastSetMessage.
   ///
   /// In es, this message translates to:
-  /// **'Esta es la última serie. Al guardarla podrás grabar el vídeo.'**
+  /// **'Coloca el móvil y graba la serie completa. Después la registrarás.'**
   String get currentLastSetMessage;
+
+  /// No description provided for @currentLastSetTitle.
+  ///
+  /// In es, this message translates to:
+  /// **'Graba esta serie'**
+  String get currentLastSetTitle;
+
+  /// No description provided for @typedLastSetVideoTitle.
+  ///
+  /// In es, this message translates to:
+  /// **'Falta el vídeo'**
+  String get typedLastSetVideoTitle;
+
+  /// No description provided for @typedLastSetVideoMessage.
+  ///
+  /// In es, this message translates to:
+  /// **'Serie anotada. Adjunta su vídeo para guardarla y completar el ejercicio.'**
+  String get typedLastSetVideoMessage;
+
+  /// No description provided for @lastSetRecordSet.
+  ///
+  /// In es, this message translates to:
+  /// **'Grabar serie'**
+  String get lastSetRecordSet;
+
+  /// No description provided for @lastSetUploadFromGallery.
+  ///
+  /// In es, this message translates to:
+  /// **'Subir de galería'**
+  String get lastSetUploadFromGallery;
+
+  /// No description provided for @lastSetRegisterWithoutVideo.
+  ///
+  /// In es, this message translates to:
+  /// **'Registrar sin vídeo'**
+  String get lastSetRegisterWithoutVideo;
+
+  /// No description provided for @lastSetVideoReady.
+  ///
+  /// In es, this message translates to:
+  /// **'Vídeo listo'**
+  String get lastSetVideoReady;
+
+  /// No description provided for @lastSetVideoReadyWithDurationA11y.
+  ///
+  /// In es, this message translates to:
+  /// **'Vídeo listo, duración {duration}'**
+  String lastSetVideoReadyWithDurationA11y(String duration);
+
+  /// No description provided for @lastSetVideoRetake.
+  ///
+  /// In es, this message translates to:
+  /// **'Repetir'**
+  String get lastSetVideoRetake;
+
+  /// No description provided for @lastSetVideoRemove.
+  ///
+  /// In es, this message translates to:
+  /// **'Quitar'**
+  String get lastSetVideoRemove;
+
+  /// No description provided for @lastSetVideoSendsOnSave.
+  ///
+  /// In es, this message translates to:
+  /// **'El vídeo se enviará al guardar la serie.'**
+  String get lastSetVideoSendsOnSave;
+
+  /// No description provided for @lastSetVideoSaveError.
+  ///
+  /// In es, this message translates to:
+  /// **'No se pudo guardar el vídeo. La serie no se ha registrado; inténtalo de nuevo.'**
+  String get lastSetVideoSaveError;
 
   /// No description provided for @understood.
   ///
@@ -7494,6 +7566,12 @@ abstract class AppLocalizations {
   /// In es, this message translates to:
   /// **'Serie {setNumber}: {value}, guardada en este móvil'**
   String activeExerciseSetChipDoneA11y(int setNumber, String value);
+
+  /// No description provided for @activeExerciseSetChipPendingVideoA11y.
+  ///
+  /// In es, this message translates to:
+  /// **'Serie {setNumber}: {value}, pendiente de su vídeo'**
+  String activeExerciseSetChipPendingVideoA11y(int setNumber, String value);
 
   /// No description provided for @activeExerciseSetChipNowA11y.
   ///

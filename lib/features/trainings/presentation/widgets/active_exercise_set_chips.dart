@@ -27,6 +27,7 @@ class ActiveExerciseSetChips extends StatelessWidget {
     required this.targetLabel,
     required this.weightText,
     this.unregisteredSets = const {},
+    this.pendingVideoPerformance,
   });
 
   final int totalSets;
@@ -35,6 +36,11 @@ class ActiveExerciseSetChips extends StatelessWidget {
   /// Sets within [completedSets] that are not registered (RIR-only sets of
   /// earlier drafts): shown as pending, not as done.
   final Set<int> unregisteredSets;
+
+  /// What was typed for the set in progress when it only waits for its video
+  /// (not logged yet): its chip shows the values without the check and the
+  /// done rule, with a clock mark. Applies to [currentSet] only.
+  final SetPerformance? pendingVideoPerformance;
 
   /// Set in progress, or null while resting or done.
   final int? currentSet;
@@ -53,6 +59,9 @@ class ActiveExerciseSetChips extends StatelessWidget {
 
   /// Key of the top rule of a done set, for tests.
   static const Key doneRuleKey = ValueKey('set-chip-done-rule');
+
+  /// Key of the clock mark of a set that only waits for its video.
+  static const Key pendingVideoIconKey = ValueKey('set-chip-pending-video');
 
   SetPerformance? _performanceOf(int setNumber) {
     for (final set in performances.reversed) {
@@ -94,6 +103,17 @@ class ActiveExerciseSetChips extends StatelessWidget {
     );
   }
 
+  /// Values of a set as the chips show them (without the weight unit).
+  String? _valueLabel(AppLocalizations l10n, SetPerformance performance) =>
+      setValueLabel(l10n, performance, weightText, withUnit: false) ??
+      setValueLabel(
+        l10n,
+        performance,
+        weightText,
+        withUnit: false,
+        withRir: true,
+      );
+
   Widget _chip(
     BuildContext context,
     AppLocalizations l10n,
@@ -103,21 +123,21 @@ class ActiveExerciseSetChips extends StatelessWidget {
     final palette = context.exomPalette;
     final done = set <= completedSets && !unregisteredSets.contains(set);
     final current = !done && set == currentSet;
+    final pendingVideo = current ? pendingVideoPerformance : null;
     final String value;
     final String semantics;
-    if (done) {
+    if (pendingVideo != null) {
+      value = _valueLabel(l10n, pendingVideo) ?? l10n.activeExerciseSetNow;
+      semantics = l10n.activeExerciseSetChipPendingVideoA11y(
+        set,
+        setValueLabel(l10n, pendingVideo, weightText, withRir: true) ??
+            l10n.activeExerciseSetNow,
+      );
+    } else if (done) {
       final performance = _performanceOf(set);
       value = performance == null
           ? l10n.activeExerciseSetDone
-          : setValueLabel(l10n, performance, weightText, withUnit: false) ??
-                setValueLabel(
-                  l10n,
-                  performance,
-                  weightText,
-                  withUnit: false,
-                  withRir: true,
-                ) ??
-                l10n.activeExerciseSetDone;
+          : _valueLabel(l10n, performance) ?? l10n.activeExerciseSetDone;
       final spoken = performance == null
           ? null
           : setValueLabel(l10n, performance, weightText, withRir: true);
@@ -150,7 +170,7 @@ class ActiveExerciseSetChips extends StatelessWidget {
     );
 
     final content = Column(
-      key: ValueKey('chip-$set-${done ? 'done' : current ? 'now' : 'next'}-$value'),
+      key: ValueKey('chip-$set-${done ? 'done' : pendingVideo != null ? 'pending' : current ? 'now' : 'next'}-$value'),
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -165,6 +185,15 @@ class ActiveExerciseSetChips extends StatelessWidget {
                 const SizedBox(width: 5),
               ],
               Flexible(child: Text(value, style: valueStyle)),
+              if (pendingVideo != null) ...[
+                const SizedBox(width: 5),
+                Icon(
+                  ExomIcons.time,
+                  key: pendingVideoIconKey,
+                  size: 16,
+                  color: palette.textSecondary,
+                ),
+              ],
             ],
           ),
         ],

@@ -3363,11 +3363,52 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get upcomingLastSetMessage =>
-      'The next set is the final one. You will need to attach its video to complete the exercise.';
+      'The next set is the last one. You will need to record it.';
 
   @override
   String get currentLastSetMessage =>
-      'This is your last set. Once you save it, you can record the video.';
+      'Set up your phone and record the whole set. You\'ll log it afterwards.';
+
+  @override
+  String get currentLastSetTitle => 'Record this set';
+
+  @override
+  String get typedLastSetVideoTitle => 'Video missing';
+
+  @override
+  String get typedLastSetVideoMessage =>
+      'Set noted. Attach its video to save it and complete the exercise.';
+
+  @override
+  String get lastSetRecordSet => 'Record set';
+
+  @override
+  String get lastSetUploadFromGallery => 'Upload from gallery';
+
+  @override
+  String get lastSetRegisterWithoutVideo => 'Log without video';
+
+  @override
+  String get lastSetVideoReady => 'Video ready';
+
+  @override
+  String lastSetVideoReadyWithDurationA11y(String duration) {
+    return 'Video ready, duration $duration';
+  }
+
+  @override
+  String get lastSetVideoRetake => 'Retake';
+
+  @override
+  String get lastSetVideoRemove => 'Remove';
+
+  @override
+  String get lastSetVideoSendsOnSave =>
+      'The video will be sent when you save the set.';
+
+  @override
+  String get lastSetVideoSaveError =>
+      'Could not save the video. The set was not logged; try again.';
 
   @override
   String get understood => 'Got it';
@@ -4629,6 +4670,11 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String activeExerciseSetChipDoneA11y(int setNumber, String value) {
     return 'Set $setNumber: $value, saved on this phone';
+  }
+
+  @override
+  String activeExerciseSetChipPendingVideoA11y(int setNumber, String value) {
+    return 'Set $setNumber: $value, waiting for its video';
   }
 
   @override
